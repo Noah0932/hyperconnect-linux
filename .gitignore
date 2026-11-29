@@ -1,0 +1,5 @@
+HyperConnect_AI/
+continuity-runtime-linux/target/
+*.deb
+.DS_Store
+*.log

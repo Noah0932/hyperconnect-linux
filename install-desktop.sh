@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+APP_DIR="$DIR/HyperConnect_AI"
+ICON_SRC="$APP_DIR/resources/icons/png/256x256.png"
+DESKTOP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
+
+mkdir -p "$DESKTOP_DIR" "$ICON_DIR"
+cp -f "$ICON_SRC" "$ICON_DIR/hyperconnect-ai.png"
+
+cat > "$DESKTOP_DIR/hyperconnect-ai.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=小米互联服务 (HyperConnect AI)
+GenericName=HyperConnect AI
+Comment=Xiaomi HyperConnect & Super XiaoAi AI Assistant (Linux Port)
+Exec="$DIR/launch.sh" %U
+Icon=hyperconnect-ai
+Terminal=false
+Categories=Utility;Network;
+StartupWMClass=小米互联服务
+EOF
+
+chmod +x "$DESKTOP_DIR/hyperconnect-ai.desktop"
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "$DESKTOP_DIR" || true
+fi
+
+echo "Installed desktop entry: $DESKTOP_DIR/hyperconnect-ai.desktop"
