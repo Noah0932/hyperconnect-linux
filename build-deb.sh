@@ -62,7 +62,7 @@ Version: $PKG_VER
 Architecture: $ARCH
 Section: utils
 Priority: optional
-Maintainer: Local Port <noreply@localhost>
+Maintainer: Noah0932 <dongnoah@hotmail.com>
 Installed-Size: $INSTALLED_SIZE
 Depends: libgtk-3-0, libnotify4, libnss3, libxss1, libxtst6, xdg-utils, libatspi2.0-0, libdrm2, libgbm1, libasound2 | libasound2t64, libsecret-1-0, libsqlite3-0
 Recommends: ripgrep, git, python3, libnotify-bin
