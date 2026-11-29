@@ -7,6 +7,9 @@ pub const FILE_DISCOVERY: &str = "miLyraShare";
 pub const FILE_TRANSFER: &str = "miLyraShareTransfer";
 pub const PC_PACKAGE: &str = "com.xiaomi.hyperConnect";
 pub const PHONE_PACKAGE: &str = "com.miui.mishare.connectivity";
+pub const ASSISTANT_PACKAGE: &str = "com.aios.osbot";
+pub const ASSISTANT_A2A: &str = "assistantA2a";
+pub const ASSISTANT_FILE: &str = "assistantFile";
 
 pub fn local_device_name() -> String {
     if let Ok(name) = std::fs::read_to_string("/etc/hostname") {
@@ -27,8 +30,31 @@ pub struct Service {
 }
 
 impl Service {
+    #[allow(dead_code)]
     pub(crate) fn local_services() -> Vec<Self> {
-        vec![Self::clipboard(), Self::file_discovery(), Self::file_transfer()]
+        Self::local_services_with_mitalk(None)
+    }
+    pub(crate) fn local_services_with_mitalk(mitalk_id: Option<&str>) -> Vec<Self> {
+        let mut list = vec![Self::clipboard(), Self::file_discovery(), Self::file_transfer()];
+        if let Some(id) = mitalk_id.map(str::trim).filter(|s| !s.is_empty() && s.len() <= 128) {
+            list.push(Self::assistant_file(id));
+            list.push(Self::assistant_a2a(id));
+        }
+        list
+    }
+    pub fn assistant_file(mitalk_id: &str) -> Self {
+        Self {
+            name: ASSISTANT_FILE.into(),
+            package: ASSISTANT_PACKAGE.into(),
+            data: encode_mitalk_tlv(mitalk_id),
+        }
+    }
+    pub fn assistant_a2a(mitalk_id: &str) -> Self {
+        Self {
+            name: ASSISTANT_A2A.into(),
+            package: ASSISTANT_PACKAGE.into(),
+            data: encode_mitalk_tlv(mitalk_id),
+        }
     }
     pub fn clipboard() -> Self {
         Self {
@@ -78,6 +104,16 @@ impl Service {
             data: data.into(),
         })
     }
+}
+
+fn encode_mitalk_tlv(mitalk_id: &str) -> Vec<u8> {
+    let bytes = mitalk_id.as_bytes();
+    let len = u8::try_from(bytes.len()).unwrap_or(u8::MAX);
+    let mut out = Vec::with_capacity(2 + usize::from(len));
+    out.push(1);
+    out.push(len);
+    out.extend_from_slice(&bytes[..usize::from(len)]);
+    out
 }
 
 fn valid_identifier(value: &str) -> bool {
@@ -152,4 +188,24 @@ pub fn peer(payload: &[u8]) -> Option<Peer> {
         device_type: device_type?,
         services,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_assistant_services_with_mitalk_tlv() {
+        let suid = "v1:4:pc_25478280bca7a96cbff6c0aeaae05c4d";
+        let svcs = Service::local_services_with_mitalk(Some(suid));
+        let a2a = svcs.iter().find(|s| s.name == ASSISTANT_A2A).unwrap();
+        let file = svcs.iter().find(|s| s.name == ASSISTANT_FILE).unwrap();
+        assert_eq!(a2a.package, ASSISTANT_PACKAGE);
+        assert_eq!(file.package, ASSISTANT_PACKAGE);
+        assert_eq!(a2a.data[0], 1);
+        assert_eq!(usize::from(a2a.data[1]), suid.len());
+        assert_eq!(&a2a.data[2..], suid.as_bytes());
+        let decoded = Service::decode(&a2a.encode().unwrap()).unwrap();
+        assert_eq!(decoded.data, a2a.data);
+    }
 }

@@ -1,48 +1,234 @@
-# HyperConnect AI (小米互联服务) — Linux x64 移植版
+# HyperConnect Continuity for Linux（小米互联服务 Linux x64 移植版）
 
-本目录是将 Windows 安装包 `/home/Noah/Desktop/HyperConnect_AI.exe`（小米互联服务 `2.0.5.610` / Electron `40.2.1`）移植至 Linux x64 的完整可运行版本。
+> 非官方社区兼容项目（源码可见 / All Rights Reserved + PolyForm Strict 1.0.0）：在 Linux x64 桌面上通过独立实现的 Rust 原生守护进程 [`mi-continuity-linux`](./continuity-runtime-linux) 与开源 `adb` / `scrcpy`，对接小米 HyperOS 互联协议（Lyra / mDNS / 小米互传 / 跨设备剪贴板）及手机「妙享桌面」独立应用窗口控制。
 
-## 快速启动
+---
+
+## 目录
+
+- [核心特性](#核心特性)
+- [架构概览](#架构概览)
+- [源码范围与目录结构](#源码范围与目录结构)
+- [快速开始](#快速开始)
+  - [方式一：安装 `.deb` 包（适用于 Release 发行包或本地打包产物）](#方式一安装-deb-包适用于-release-发行包或本地打包产物)
+  - [方式二：从源码编译并替换/启动](#方式二从源码编译并替换启动)
+- [手机端设置与使用指南](#手机端设置与使用指南)（完整操作说明见 [`USAGE.md`](./USAGE.md)）
+  - [1. 首次开启妙享桌面 / 应用窗口（无线 ADB 配对）](#1-首次开启妙享桌面--应用窗口无线-adb-配对)
+  - [2. 无线投屏模式切换（高清 / 流畅）](#2-无线投屏模式切换高清--流畅)
+  - [3. 投屏中文输入法切换](#3-投屏中文输入法切换)
+- [技术实现细节](#技术实现细节)
+- [兼容性与已知限制](#兼容性与已知限制)
+- [运行时数据与日志目录](#运行时数据与日志目录)
+- [许可协议与免责声明](#许可协议与免责声明)
+
+---
+
+## 核心特性
+
+| 模块 | 实现方案 | 说明 |
+|---|---|---|
+| **账号与设备证书** | 小米账号令牌 + `p256` / `x509-cert` | 自动生成设备密钥、`device.csr`、`miconnect` 与 LV2 设备证书 |
+| **局域网设备发现** | mDNS 多播 + 单播回退 | 自动过滤虚拟隧道网卡，拆分三条 `QDCOUNT=1` PTR 查询并支持历史端点与 IP 定向探测 |
+| **小米互传** | Lyra ECDH/ECDSA + KCP + AES-GCM | 兼容 `miLyraShareTransfer`，支持电脑与手机双向收发文件（默认保存至 `~/Downloads/HyperConnect`） |
+| **跨设备剪贴板** | `universalClipboard` + `arboard` / `x11rb` | 支持文本、RGBA 图片及 X11 文件管理器复制文件互通 |
+| **妙享桌面与最近应用** | 内置 `adb` + `scrcpy` | 支持整屏镜像与单应用独立虚拟屏窗口（带透明背景 HyperOS 应用图标与顶部状态栏） |
+| **无线画质/流畅切换** | 应用内开关 + 守护进程持久化 | 支持「无线高清」（`2400px / 6M / H.265`）与「无线流畅」（`1600px / 3M / H.265`）一键切换；USB 有线自动满画质 |
+| **应用内配对弹窗** | 同主题模态框 + 加载过渡 | 无需 `zenity` 等外部依赖，支持无线 ADB 配对码配对、局域网扫描、指定 IP 探测与失败重连检测 |
+
+---
+
+## 架构概览
+
+```text
++-------------------------------------------------------------------+
+|  HyperConnect Electron 客户端 (Linux x64, Electron 40.2.1)        |
+|  - 设备工作台 UI / 无线画质切换 / 应用内无线 ADB 配对弹窗         |
++---------------------------------+---------------------------------+
+                                  | Unix Socket JSON-RPC 2.0
+                                  | ($XDG_RUNTIME_DIR/miclaw-interconnect-generic.sock)
+                                  v
++-------------------------------------------------------------------+
+|  continuity-runtime-linux (mi-continuity-linux, Rust)             |
+|  +-- mDNS / 设备监管 (mdns.rs / advertisement.rs / main.rs)       |
+|  +-- Lyra 认证与 KCP 加密链路 (handshake.rs / transport.rs)       |
+|  +-- 双向文件互传 & 剪贴板 (file_*.rs / share_*.rs / clipboard*)  |
+|  +-- scrcpy / ADB 调度与画质档案 (scrcpy.rs)                      |
++--------------------+---------------------------+------------------+
+                     | Lyra UDP/KCP              | ADB (USB / TCP)
+                     v                           v
+              +----------------------------------------+
+              |     Xiaomi HyperOS 手机端              |
+              |  - com.milink.service (互传/剪贴板)    |
+              |  - adbd + scrcpy-server (投屏/控制)    |
+              +----------------------------------------+
+```
+
+---
+
+## 源码范围与目录结构
+
+为遵循版权边界，**本 Git 仓库仅托管原创 Rust 守护进程源码与打包/启动脚本**（采用 `All Rights Reserved + PolyForm Strict 1.0.0` 授权，详见 [`LICENSE`](./LICENSE)）；官方客户端运行时目录 `HyperConnect_AI/` 及 `.deb` 构建产物已在 [`.gitignore`](./.gitignore) 中排除，不随源码仓库提交。
+
+```text
+.
+├── LICENSE                                   # All Rights Reserved + PolyForm Strict 1.0.0 许可协议
+├── continuity-runtime-linux/                 # [PolyForm Strict 1.0.0] Rust 原生互联守护进程 (mi-continuity-linux v1.2.0)
+│   ├── Cargo.toml
+│   ├── assets/icons/                         # 内置透明背景 HyperOS 应用图标（gallery / notes / files / settings）
+│   └── src/
+│       ├── main.rs                           # JSON-RPC 2.0 服务端、状态持久化与设备监管循环
+│       ├── account.rs                        # 小米账号令牌、CSR 与 miconnect / LV2 证书管理
+│       ├── advertisement.rs                  # 小米 DNS-SD AppData 广播载荷编解码
+│       ├── mdns.rs                           # 多播/单播 mDNS 探测与真实局域网网卡过滤
+│       ├── networking.rs                     # 服务列表与 assistantFile / assistantA2a 宣告
+│       ├── handshake.rs                      # Lyra ECDH/ECDSA 双向握手、KCP 心跳超时与会话管理
+│       ├── transport.rs / wire.rs            # Lyra KCP 加密链路与二进制协议编解码
+│       ├── file_*.rs / share_*.rs            # miLyraShareTransfer 双向文件互传队列与传输引擎
+│       ├── message_center.rs                 # universalClipboard 与消息中心协议编解码
+│       ├── clipboard.rs / clipboard_files.rs # X11/Wayland 剪贴板监听与文件读取
+│       ├── scrcpy.rs                         # adb/scrcpy 调度、无线配对、导航按键与画质档案控制
+│       └── private.rs / http.rs / lib.rs     # 原子文件持久化与 HTTP 请求辅助
+├── build-deb.sh                              # 将 HyperConnect_AI/ 打包为 hyperconnect-ai_2.0.5.610_amd64.deb
+├── launch.sh                                 # 本地目录直接启动脚本
+├── install-desktop.sh                        # 安装当前用户级 .desktop 启动器
+├── .gitignore                                # 忽略 HyperConnect_AI/、*.deb、target/ 与日志
+└── HyperConnect_AI/                          # [需本地准备，已忽略] Electron 40.2.1 应用与资源目录
+    ├── hyperConnect
+    └── resources/
+        ├── app.asar                          # 已适配 Linux Continuity IPC 与 UI 弹窗的客户端包
+        └── native-interconnect/linux/
+            ├── manifest.json
+            ├── mi-continuity-linux           # Rust 编译输出的原生守护进程
+            └── scrcpy/                       # Linux 版 adb、scrcpy、scrcpy-server
+```
+
+---
+
+## 快速开始
+
+### 方式一：安装 `.deb` 包（适用于 Release 发行包或本地打包产物）
+
+如果你下载了打包好的 `.deb` 文件，或已在本地通过 `./build-deb.sh` 完成构建：
 
 ```bash
+sudo apt install ./hyperconnect-ai_2.0.5.610_amd64.deb
+hyperconnect-ai
+```
+
+安装完成后：
+- 系统应用菜单会自动添加「**小米互联服务 (HyperConnect AI)**」入口（`/usr/share/applications/hyperconnect-ai.desktop`）；
+- 程序安装在 `/opt/hyperconnect-ai/`；
+- 启动器 `/usr/bin/hyperconnect-ai` 会自动设置 `ELECTRON_OZONE_PLATFORM_HINT=auto` 与 `MICLAW_INTERCONNECT_HOST`。
+
+### 方式二：从源码编译并替换/启动
+
+#### 1. 环境准备
+
+- Rust 工具链（`edition = "2024"`）
+- 系统库（以 Debian / Ubuntu / Deepin 为例）：`pkg-config`、`libx11-dev`、`libsecret-1-0`、`dpkg-deb` 等
+- 若需本地运行桌面端，请准备好已适配 Linux x64 运行时的 `HyperConnect_AI/` 目录（含 Electron 40.2.1、`better-sqlite3` / `keytar` / `sharp` 原生扩展以及 `resources/native-interconnect/linux/scrcpy/`）
+
+#### 2. 运行测试与编译
+
+```bash
+cd continuity-runtime-linux
+CARGO_HTTP_PROXY="" cargo test
+CARGO_HTTP_PROXY="" cargo build --release
+```
+
+#### 3. 更新守护进程并运行或重新打包
+
+```bash
+cp continuity-runtime-linux/target/release/mi-continuity-linux \
+   HyperConnect_AI/resources/native-interconnect/linux/mi-continuity-linux
+
+# 方式 A：在当前目录直接运行
 ./launch.sh
-```
-
-如需添加到系统应用菜单（桌面启动器）：
-
-```bash
+# 可选：写入当前用户应用菜单
 ./install-desktop.sh
+
+# 方式 B：构建 .deb 安装包并安装
+./build-deb.sh
+sudo apt install ./hyperconnect-ai_2.0.5.610_amd64.deb
 ```
 
-或直接运行主程序：
+---
 
-```bash
-./HyperConnect_AI/hyperConnect
-```
+## 手机端设置与使用指南
 
-## 移植细节
+### 1. 首次开启妙享桌面 / 应用窗口（无线 ADB 配对）
 
-1. **提取原始安装包**：解析 `HyperConnect_AI.exe` 的 Timi Setup (`TS\x00\x00`) 覆盖层 JSON 清单及内嵌 7z 负载（`main.7z`），提取 `resources/app.asar`、`resources/SKILLs`、`resources/libs`、`resources/otel-viewer`、`resources/tray`、`Channel.ini` 及应用图标（`256x256.png`）。
-2. **Linux 运行时替换**：使用 Linux x64 版 Electron `40.2.1`（Chromium 144 / Node 24.11.1 / ABI 143）替换 Windows PE 可执行文件与 DLL。
-3. **原生 Node 扩展重建/替换**：
-   - `better-sqlite3@12.11.1`：替换为 Linux x64 Electron ABI 143 原生模块 `better_sqlite3.node`。
-   - `keytar@7.9.0`：替换为 Linux x64 N-API v3 原生模块 `keytar.node`（对接 `libsecret`）。
-   - `sharp@0.33.5`（主程序）与 `sharp@0.34.5`（`SKILLs/pptx`）：替换为 `@img/sharp-linux-x64` 与 `@img/sharp-libvips-linux-x64`。
-4. **命令行与资源适配**：
-   - 使用系统 `/usr/bin/rg` 提供 `resources/ripgrep/x64-linux/rg` 与 `app.asar.unpacked/dist-electron/vendor/ripgrep/x64-linux/rg`。
-   - Python / Git 在 Linux 上直接使用系统 `python3` 与 `git`（原程序已内置非 Windows 路径分支）。
-   - 修复 `dist-electron/quickLock.js` 中在 Chromium 144 上会导致 GPU 进程退出的 `--use-gl=egl` 参数。
-   - 提取 Windows PE 内嵌的 `256x256.png` 图标至 `resources/icons/png/256x256.png` 供通知与窗口图标解析器使用。
-5. **小米互传与互联 Linux 原生守护进程（`continuity-runtime-linux`）**：
-   - 使用 Rust 实现 Linux 原生 `continuity-runtime` 宿主机程序 `resources/native-interconnect/linux/mi-continuity-linux`（与主进程通过 `/run/user/$UID/miclaw-interconnect-generic.sock` JSON-RPC 2.0 通信）。
-   - 支持小米账号服务令牌同步、`miconnect` 证书自动签发/续期（保存于 `~/.local/share/hyperconnect-continuity/`）、局域网 `_lyra-mdns._udp.local` 设备发现、Lyra ECDH/ECDSA 双向认证及 `miLyraShareTransfer` 双向文件收发（接收文件自动新建并保存至 `~/Downloads/HyperConnect`）。
-   - 支持 `universalClipboard` 跨设备剪贴板（Linux 端支持文字、截图/图片及 X11 文件管理器复制文件共享给手机，手机文本可同步回 Linux 剪贴板）。
-   - 内置开源 `scrcpy 5.0.1` + `adb`（位于 `resources/native-interconnect/linux/scrcpy/`），在连接 USB/无线 ADB 调试后，点击「设备互联 -> 妙享桌面」或「最近应用」可直接拉起手机镜像与独立应用窗口并支持键鼠控制。
+Linux 端未搭载 Windows 闭源免 ADB 私有投屏驱动，妙享桌面与应用窗口通过开源 `adb` + `scrcpy` 驱动：
 
-## 平台支持说明
+1. 手机前往 **设置 → 我的设备 → 全部参数与信息**，连续点击 **OS 版本** 开启「开发者选项」。
+2. 进入 **更多设置 → 开发者选项**，开启 **USB 调试** 与 **无线调试**。
+3. **强烈建议开启**：在同一页面开启 **USB 调试（安全设置）**（对应系统属性 `persist.security.adbinput`），可获得完整的 SDK 鼠标点击体验与更佳兼容性；未开启时程序会自动回退至 `-M`（UHID 物理鼠标模式）。
+4. 在电脑端点击「**扫码添加**」或在未配对时直接点击「**妙享桌面 / 最近应用**」：
+   - 手机进入 **无线调试 → 使用配对码配对设备**；
+   - 将手机显示的 `IP:端口` 与 `6 位配对码` 填入应用内弹窗即可完成配对并自动连接；
+   - 若路由器限制 mDNS 组播，可在第一栏直接输入手机局域网 IP 进行单播定向探测。
 
-- **可正常运行**：Electron 主窗口与渲染界面、小米账号 SSO 登录、**小米互传（局域网设备发现与双向文件收发）**、**跨设备剪贴板**、**设备互联与基于 `scrcpy` 的屏幕镜像/独立应用窗（需 USB/无线 ADB）**、本地 SQLite 存储、系统钥匙串（`libsecret`）、AI 对话与 Agent 引擎（含 Linux Sandbox/Executor）、内置 SKILLs（`docx`/`xlsx`/`pptx`/`pdf`/`web-search`/`playwright` 等）、MCP 客户端、桌面通知（`libnotify`/`notify-send`）、系统托盘。
-- **Windows 专有闭源组件（Linux 下不支持/自动跳过）**：
-  - 小米私有免 ADB 无线投屏 / 热点通信共享 / 厂商蓝牙驱动（`MiScreenShare.exe`、`micont_service.exe`、`MiDropShellExt.dll`、`QcBtWrapper.dll`）
-  - `aisearch`（`aisearch.exe`、`AISearchSDK.dll` 本地文件语义检索服务）
-  - Windows OTA 在线更新（`Unsupported platform: linux`，启动时安全捕获跳过）
+### 2. 无线投屏模式切换（高清 / 流畅）
+
+在手机工作台的 **「妙享桌面」卡片右上角**，以及 **设置 → 互联互通 → 妙享桌面** 中，均可切换无线投屏模式（修改后持久化保存，重开投屏窗口生效）：
+
+| 模式 | 参数配置 | 适用场景 |
+|---|---|---|
+| **无线高清**（默认） | `H.265`（Android 10+）、`--max-size=2400`、`--video-bit-rate=6M`、`--max-fps=60`、`--audio-buffer=60` | 5 GHz 信号良好时兼顾文字锐利度与跟手体验 |
+| **无线流畅** | `H.265`（Android 10+）、`--max-size=1600`、`--video-bit-rate=3M`、`--max-fps=60`、`--audio-buffer=80` | 路由器隔墙、高丢包/高重传（如 RSSI `-75 ~ -83 dBm`）弱 Wi-Fi 环境降低卡顿 |
+| **USB 有线**（自动识别） | `--max-size=0`（原生分辨率）、`--video-bit-rate=12M`、`--max-fps=60`、`--audio-buffer=30` | 插线即自动切换满画质与零无线丢包低延迟 |
+
+> 所有独立应用窗口（`--new-display`）均会根据手机 `wm density` 自动微调 DPI（例如 `520 -> 540`，`--new-display=/540`）并保留顶部手机状态栏，即使切换至「无线流畅」也保持一致的界面排版比例。
+
+### 3. 投屏中文输入法切换
+
+当前投屏默认启用 `-K`（UHID 物理键盘模拟）与 `--display-ime-policy=local`：
+
+- 在投屏窗口内输入时，使用**手机端当前输入法**的实体键盘中英文切换快捷键（常见为 **`Shift`** 或 **`Ctrl + Space`**，视手机输入法设置而定）即可切换中英文。
+- 如果候选词条未弹出，请在手机对应输入法设置中打开「外接硬件键盘候选栏显示」。
+
+---
+
+## 技术实现细节
+
+- **断连检测与设备去重**：Lyra 会话在无流量时每 5 秒发送 KCP `ping()` 心跳，超过 18 秒无对端活跃响应或连续 8 秒未确认即判定离线并触发状态同步；设备列表按 `id` 排序去重，避免重复或虚假「已连接」状态。
+- **投屏流畅度细节**：
+  - 不额外堆叠 `--video-buffer`，消除无线/有线下的缓冲拖影与打字粘滞感；
+  - 启用 `persist.security.adbinput=1` 时自动附带 `--no-mouse-hover`，防止鼠标移动触发大量 `ACTION_HOVER_MOVE` 导致 Android 输入法 ANR；
+  - 支持 `interconnect.sendNavigationCommand`（返回 / 桌面 / 最近任务 `adb shell input keyevent`）。
+- **Electron 40.2.1 / Chromium 144 兼容修复**：
+  - 修复 `quickLock.js` 中可能导致 Chromium GPU 进程异常退出的 `--use-gl=egl` 参数；
+  - 使用系统 `libsecret`（`keytar`）与系统 `python3` / `git` / `ripgrep`。
+
+---
+
+## 兼容性与已知限制
+
+- **已支持功能**：Electron 主界面、小米账号登录、小米互传双向收发、跨设备剪贴板、基于 `scrcpy` 的妙享桌面与最近应用独立窗口（含高清/流畅切换）、应用内无线 ADB 配对面板、AI 对话与 SKILLs / MCP 客户端、系统托盘与桌面通知。
+- **不包含的 Windows 专有闭源模块**：
+  - 小米私有免 ADB 无线投屏/热点共享驱动（`MiScreenShare.exe`、`micont_service.exe`、`MiDropShellExt.dll`、`QcBtWrapper.dll`）；
+  - Windows 本地文件语义检索服务（`aisearch.exe`、`AISearchSDK.dll`）；
+  - Windows 在线自动更新。
+- **已知行为说明**：
+  - **「扫码添加」相机扫描二维码**：官方相机扫码依赖云端互联专属鉴权，Linux 端请直接点击「扫码添加」使用应用内配对/IP 探测弹窗替代。
+  - **跨设备通知与高阶流转（`assistantA2a` / `notif.forward`）**：已完成 `continuity.setMitalkId` 本地桥接与 `assistantA2a` 服务注册；面向高阶跨端 AI 任务流转的动态 topic 协商仍在完善中。
+
+---
+
+## 运行时数据与日志目录
+
+排查问题时可查看以下本机路径：
+
+- **证书、身份、端点缓存与投屏配置**：`~/.local/share/hyperconnect-continuity/`
+  - `device.json`、`device.csr`、`device-cert.pem`、`lv2-cert.pem`、`session.json`、`last-endpoints.json`、`mitalk-id.txt`、`wireless-mirror-profile.txt`
+- **应用运行日志**：`~/.config/HyperConnect/logs/`
+  - `main.log`、`renderer.log`、`interconnect-devices.log`、`interconnect-transfer.log`、`mitalksdk.log`、`agent.log`
+- **互联设备缓存与历史记录**：`~/.config/HyperConnect/interconnect/`
+- **小米互传默认接收目录**：`~/Downloads/HyperConnect`
+
+---
+
+## 许可协议与免责声明
+
+- 本仓库中的原创 Rust 守护进程 [`continuity-runtime-linux`](./continuity-runtime-linux) 及打包/启动脚本采用 **All Rights Reserved + PolyForm Strict License 1.0.0** 授权（详见根目录 [`LICENSE`](./LICENSE) 及 [`Cargo.toml`](./continuity-runtime-linux/Cargo.toml)）：仅允许个人或非商业用途的本地运行、学习与评估；**未经作者书面授权，禁止任何修改、二开（衍生作品）、二次分发或商业使用**。
+- 「小米」、「HyperOS」、「小米互联服务 / HyperConnect」等相关名称、图标与官方客户端二进制的知识产权均归小米公司所有。本项目为独立的社区兼容层与技术研究实现，与小米公司无官方关联。

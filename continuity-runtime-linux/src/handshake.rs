@@ -25,6 +25,7 @@ pub struct SessionConfig {
     pub data_dir: PathBuf,
     pub receive_dir: PathBuf,
     pub session: account::Session,
+    pub mitalk_id: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -396,7 +397,7 @@ fn networking_probe(
     device.extend(integer(21, 128));
     device.extend(message(23, device_id.as_bytes()));
     device.extend(integer(10, 5));
-    for service in crate::networking::Service::local_services() {
+    for service in crate::networking::Service::local_services_with_mitalk(cfg.mitalk_id.as_deref()) {
         device.extend(message(14, &service.encode()?));
     }
     let certificate =
@@ -467,6 +468,7 @@ pub fn sync_target(
 
     let started = Instant::now();
     let mut last_received = started;
+    let mut last_kcp_ping: Option<Instant> = None;
     let mut info = None;
     let mut finished_sent = false;
     let mut server_notify = None;
@@ -642,8 +644,21 @@ pub fn sync_target(
             authenticated || started.elapsed() < Duration::from_secs(20),
             "Phone authentication timed out"
         );
-        if !authenticated && last_received.elapsed() >= Duration::from_secs(60) {
-            anyhow::bail!("Phone connection timed out");
+        let last_activity = last_received.max(transport.last_peer_activity());
+        if authenticated {
+            if last_activity.elapsed() >= Duration::from_secs(5)
+                && last_kcp_ping.is_none_or(|t| t.elapsed() >= Duration::from_secs(5))
+            {
+                let _ = transport.ping();
+                last_kcp_ping = Some(Instant::now());
+            }
+            if last_activity.elapsed() >= Duration::from_secs(18)
+                || transport
+                    .unacked_elapsed()
+                    .is_some_and(|d| d >= Duration::from_secs(8))
+            {
+                anyhow::bail!("Phone connection timed out");
+            }
         }
 
         let wait = outgoing
@@ -950,25 +965,37 @@ pub fn sync_target(
                         .decrypt(Nonce::from_slice(&reply[6..18]), &reply[18..])
                         .map_err(|_| anyhow::anyhow!("Networking payload auth failed"))?;
                     if let Some(peer) = crate::networking::peer(&plaintext) {
+                        let summary: Vec<String> = peer
+                            .services
+                            .iter()
+                            .map(|s| format!("{}:{}:{}", s.name, s.package, s.data.len()))
+                            .collect();
+                        eprintln!("[Continuity] Peer services: {:?}", summary);
                         on_event(SyncEvent::PeerCapabilities(peer));
                     }
-                    if let Some(crate::message_center::ClipboardEvent::Text(text)) =
-                        crate::message_center::clipboard_event(&plaintext)
-                    {
-                        if last_text.as_deref() != Some(text) {
-                            clipboard_offer = None;
-                            if file_service.is_some_and(crate::file_channel::clipboard_service) {
-                                port_probe = None;
-                                file_connection = None;
-                                file_port_binding = None;
-                                file_service = None;
-                            }
-                            if let Ok(seq) = crate::clipboard::write(text) {
-                                clipboard_count = seq;
-                                last_text = Some(text.to_owned());
-                                on_event(SyncEvent::ClipboardReceived(text.len()));
+                    if let Some(ev) = crate::message_center::clipboard_event(&plaintext) {
+                        if let crate::message_center::ClipboardEvent::Text(text) = ev {
+                            if last_text.as_deref() != Some(text) {
+                                clipboard_offer = None;
+                                if file_service.is_some_and(crate::file_channel::clipboard_service) {
+                                    port_probe = None;
+                                    file_connection = None;
+                                    file_port_binding = None;
+                                    file_service = None;
+                                }
+                                if let Ok(seq) = crate::clipboard::write(text) {
+                                    clipboard_count = seq;
+                                    last_text = Some(text.to_owned());
+                                    on_event(SyncEvent::ClipboardReceived(text.len()));
+                                }
                             }
                         }
+                    } else if plaintext.first() == Some(&1) {
+                        eprintln!(
+                            "[Continuity] Incoming non-clipboard message_center packet ({} bytes): {:02x?}",
+                            plaintext.len(),
+                            &plaintext[..plaintext.len().min(96)]
+                        );
                     }
                 }
             }

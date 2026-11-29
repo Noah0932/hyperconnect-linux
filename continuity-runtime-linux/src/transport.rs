@@ -17,6 +17,7 @@ struct Outbound {
 pub struct Transport {
     socket: UdpSocket,
     start: Instant,
+    last_peer_packet: Instant,
     send_next: u32,
     receive_next: u32,
     outbound: BTreeMap<u32, Outbound>,
@@ -28,9 +29,11 @@ pub struct Transport {
 impl Transport {
     pub fn new(socket: UdpSocket) -> anyhow::Result<Self> {
         socket.set_read_timeout(Some(Duration::from_millis(250)))?;
+        let now = Instant::now();
         Ok(Self {
             socket,
-            start: Instant::now(),
+            start: now,
+            last_peer_packet: now,
             send_next: 0,
             receive_next: 0,
             outbound: BTreeMap::new(),
@@ -39,6 +42,27 @@ impl Transport {
             fragments_left: None,
             ready: VecDeque::new(),
         })
+    }
+    pub fn last_peer_activity(&self) -> Instant {
+        self.last_peer_packet
+    }
+    pub fn unacked_elapsed(&self) -> Option<Duration> {
+        self.outbound
+            .values()
+            .filter_map(|o| o.sent)
+            .min()
+            .map(|t| t.elapsed())
+    }
+    pub fn ping(&mut self) -> anyhow::Result<()> {
+        let packet = wire::packet(
+            83,
+            self.start.elapsed().as_millis() as u32,
+            0,
+            self.receive_next,
+            &[],
+        );
+        self.socket.send(&packet)?;
+        Ok(())
     }
     pub fn send(&mut self, body: &[u8]) -> anyhow::Result<()> {
         anyhow::ensure!(
@@ -91,6 +115,9 @@ impl Transport {
         let Some(segments) = wire::segments(input) else {
             return Ok(());
         };
+        if !segments.is_empty() {
+            self.last_peer_packet = Instant::now();
+        }
         for s in segments {
             if s.command == 82 {
                 self.outbound.remove(&s.sequence);
@@ -239,5 +266,23 @@ mod tests {
         first[5] = 2;
         t.ingest(&first).unwrap();
         assert!(t.ingest(&wire::packet(81, 0, 1, 0, b"b")).is_err());
+    }
+    #[test]
+    fn ping_and_activity_track_peer_liveness() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        socket.connect(peer.local_addr().unwrap()).unwrap();
+        let mut t = Transport::new(socket).unwrap();
+        assert!(t.unacked_elapsed().is_none());
+        t.ping().unwrap();
+        let mut buf = [0; 256];
+        let n = peer.recv(&mut buf).unwrap();
+        let segs = wire::segments(&buf[..n]).unwrap();
+        assert_eq!(segs[0].command, 83);
+        let before = t.last_peer_activity();
+        std::thread::sleep(Duration::from_millis(5));
+        t.ingest(&wire::packet(84, 0, 0, 0, &[])).unwrap();
+        assert!(t.last_peer_activity() > before);
     }
 }
