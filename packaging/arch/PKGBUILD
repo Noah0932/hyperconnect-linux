@@ -1,0 +1,69 @@
+pkgname=hyperconnect-ai
+pkgver=2.0.5.610
+pkgrel=1
+pkgdesc="Xiaomi HyperConnect AI (小米互联服务) Linux port with native Continuity runtime"
+arch=('x86_64' 'aarch64')
+url="https://github.com/"
+license=('custom:PolyForm-Strict-1.0.0')
+depends=('gtk3' 'libnotify' 'nss' 'libxss' 'libxtst' 'xdg-utils' 'at-spi2-core' 'libdrm' 'mesa' 'alsa-lib' 'libsecret' 'sqlite')
+optdepends=(
+  'scrcpy: screen mirroring & app windows (required on ARM64)'
+  'android-tools: adb wireless debugging & USB mirroring'
+  'ripgrep: fast code search'
+  'git: repository tools'
+  'python: script tools'
+)
+options=('!strip' '!debug')
+PKGEXT='.pkg.tar.zst'
+
+package() {
+  local default_dir="HyperConnect_AI"
+  if [[ "${CARCH}" == "aarch64" && -d "${HYPERCONNECT_LOCAL_DIR:-$startdir/../..}/HyperConnect_AI-arm64" ]]; then
+    default_dir="HyperConnect_AI-arm64"
+  fi
+  local src_root="${HYPERCONNECT_APP_SRC:-${HYPERCONNECT_LOCAL_DIR:-$startdir/../..}/${default_dir}}"
+  if [[ ! -d "$src_root" || ! -x "$src_root/hyperConnect" ]]; then
+    echo "Error: $src_root/hyperConnect not found." >&2
+    return 1
+  fi
+
+  install -d "$pkgdir/opt/hyperconnect-ai" \
+             "$pkgdir/usr/bin" \
+             "$pkgdir/usr/share/applications" \
+             "$pkgdir/usr/share/icons/hicolor/256x256/apps"
+
+  cp -a "$src_root/." "$pkgdir/opt/hyperconnect-ai/"
+
+  cat > "$pkgdir/opt/hyperconnect-ai/hyperconnect-ai" <<'EOF'
+#!/usr/bin/env bash
+export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
+if [[ -z "${MICLAW_INTERCONNECT_HOST:-}" && -x /opt/hyperconnect-ai/resources/native-interconnect/linux/mi-continuity-linux ]]; then
+  export MICLAW_INTERCONNECT_HOST="/opt/hyperconnect-ai/resources/native-interconnect/linux/mi-continuity-linux"
+fi
+exec /opt/hyperconnect-ai/hyperConnect "$@"
+EOF
+  chmod 0755 "$pkgdir/opt/hyperconnect-ai/hyperconnect-ai"
+  ln -s /opt/hyperconnect-ai/hyperconnect-ai "$pkgdir/usr/bin/hyperconnect-ai"
+
+  if [[ -f "$pkgdir/opt/hyperconnect-ai/chrome-sandbox" ]]; then
+    chmod 4755 "$pkgdir/opt/hyperconnect-ai/chrome-sandbox" || true
+  fi
+
+  install -Dm644 "$src_root/resources/icons/png/256x256.png" \
+                 "$pkgdir/usr/share/icons/hicolor/256x256/apps/hyperconnect-ai.png"
+
+  cat > "$pkgdir/usr/share/applications/hyperconnect-ai.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=小米互联服务 (HyperConnect AI)
+Name[zh_CN]=小米互联服务
+GenericName=HyperConnect AI
+Comment=Xiaomi HyperConnect & Super XiaoAi AI Assistant (Linux Port)
+Exec=/usr/bin/hyperconnect-ai %U
+Icon=hyperconnect-ai
+Terminal=false
+Categories=Utility;Network;
+StartupWMClass=小米互联服务
+EOF
+  chmod 0644 "$pkgdir/usr/share/applications/hyperconnect-ai.desktop"
+}

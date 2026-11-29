@@ -1,6 +1,6 @@
 # 使用方法说明（HyperConnect Continuity for Linux）
 
-本文档面向最终用户，介绍如何在 Linux x64 桌面端安装、配对、使用「小米互传」「跨设备剪贴板」「妙享桌面与最近应用窗口」，以及常见网络与输入法问题的排查方式。
+本文档面向最终用户，介绍如何在 Linux桌面端安装、配对、使用「小米互传」「跨设备剪贴板」「妙享桌面与最近应用窗口」，以及常见网络与输入法问题的排查方式。
 
 ---
 
@@ -22,13 +22,38 @@
 
 ## 一、安装与启动
 
-### 方式 1：安装 `.deb` 安装包
+### 方式 1：安装各发行版格式包（根据自己的发行版与架构决定：`amd64/x86_64` 或 `arm64/aarch64`）
 
-```bash
-sudo apt install ./hyperconnect-ai_2.0.5.610_amd64.deb
-```
+- **Debian / Ubuntu / Deepin / Mint (`.deb`)**：
+  ```bash
+  sudo apt install ./hyperconnect-ai_2.0.5.610_amd64.deb      # x86_64
+  # sudo apt install ./hyperconnect-ai_2.0.5.610_arm64.deb    # ARM64
+  ```
+- **Fedora / RHEL / openSUSE (`.rpm`)**：
+  ```bash
+  sudo dnf install ./hyperconnect-ai-2.0.5.610-1.x86_64.rpm   # x86_64（openSUSE 用 zypper install）
+  # sudo dnf install ./hyperconnect-ai-2.0.5.610-1.aarch64.rpm # ARM64
+  ```
+- **Arch Linux / Manjaro / Arch ARM (`.pkg.tar.zst`)**：
+  ```bash
+  sudo pacman -U ./hyperconnect-ai-2.0.5.610-1-x86_64.pkg.tar.zst   # x86_64
+  # sudo pacman -U ./hyperconnect-ai-2.0.5.610-1-aarch64.pkg.tar.zst # ARM64
+  ```
+- **任意发行版单文件绿色版 (`.AppImage`)**：
+  ```bash
+  chmod +x HyperConnect_AI-2.0.5.610-x86_64.AppImage          # ARM64 为 *-aarch64.AppImage
+  ./HyperConnect_AI-2.0.5.610-x86_64.AppImage
+  ```
+- **通用便携压缩包 (`.tar.gz`)**：
+  ```bash
+  tar -xzf hyperconnect-ai-2.0.5.610-linux-x64.tar.gz         # ARM64 为 *-linux-arm64.tar.gz
+  cd hyperconnect-ai-2.0.5.610-linux-x64
+  ./launch.sh
+  ```
 
-安装完成后可通过以下任意方式启动：
+> **ARM64 设备使用投屏额外说明**：ARM64 版安装包不包含 `x86_64` 的内置 `scrcpy`/`adb` 二进制，如需使用「妙享桌面 / 最近应用」，请额外安装系统源提供的 `scrcpy` 与 `adb`（例如 `sudo apt install scrcpy adb`、`sudo dnf install scrcpy android-tools` 或 `sudo pacman -S scrcpy android-tools`）。
+
+系统包安装完成后可通过以下任意方式启动：
 - 在系统应用菜单打开 **「小米互联服务 (HyperConnect AI)」**；
 - 在终端运行：
   ```bash

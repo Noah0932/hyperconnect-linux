@@ -2,20 +2,65 @@
 set -euo pipefail
 
 DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-APP_SRC="$DIR/HyperConnect_AI"
 PKG_NAME="hyperconnect-ai"
 PKG_VER="2.0.5.610"
-ARCH="amd64"
+RAW_ARCH="${TARGET_ARCH:-$(uname -m)}"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --arch)
+      RAW_ARCH="$2"
+      shift 2
+      ;;
+    --arch=*)
+      RAW_ARCH="${1#*=}"
+      shift
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+case "$RAW_ARCH" in
+  x86_64|amd64|x64)
+    ARCH="amd64"
+    ELF_EXPECT="x86-64"
+    APP_SRC="${APP_SRC:-$DIR/HyperConnect_AI}"
+    RECOMMENDS="ripgrep, git, python3, libnotify-bin"
+    ;;
+  aarch64|arm64)
+    ARCH="arm64"
+    ELF_EXPECT="ARM aarch64"
+    APP_SRC="${APP_SRC:-$DIR/HyperConnect_AI-arm64}"
+    RECOMMENDS="ripgrep, git, python3, libnotify-bin, scrcpy, adb"
+    ;;
+  *)
+    echo "Unsupported architecture: $RAW_ARCH" >&2
+    exit 1
+    ;;
+esac
+
 DEB_NAME="${PKG_NAME}_${PKG_VER}_${ARCH}.deb"
 STAGE="$(mktemp -d /tmp/hyperconnect-deb.XXXXXX)"
 trap 'rm -rf "$STAGE"' EXIT
 
 if [[ ! -d "$APP_SRC" || ! -x "$APP_SRC/hyperConnect" ]]; then
   echo "Error: $APP_SRC/hyperConnect not found." >&2
+  if [[ "$ARCH" == "arm64" ]]; then
+    echo "Hint: run ./prepare-arm64.sh first to generate $DIR/HyperConnect_AI-arm64." >&2
+  fi
   exit 1
 fi
 
-echo "[1/4] Staging package payload..."
+if ! file "$APP_SRC/hyperConnect" | grep -q "$ELF_EXPECT"; then
+  echo "Error: $APP_SRC/hyperConnect does not match target arch ($ELF_EXPECT):" >&2
+  file "$APP_SRC/hyperConnect" >&2
+  exit 1
+fi
+
+echo "[1/4] Staging package payload (${ARCH})..."
 mkdir -p "$STAGE/DEBIAN" \
          "$STAGE/opt/hyperconnect-ai" \
          "$STAGE/usr/bin" \
@@ -62,12 +107,12 @@ Version: $PKG_VER
 Architecture: $ARCH
 Section: utils
 Priority: optional
-Maintainer: Noah0932 <dongnoah@hotmail.com>
+Maintainer: Local Port <noreply@localhost>
 Installed-Size: $INSTALLED_SIZE
 Depends: libgtk-3-0, libnotify4, libnss3, libxss1, libxtst6, xdg-utils, libatspi2.0-0, libdrm2, libgbm1, libasound2 | libasound2t64, libsecret-1-0, libsqlite3-0
-Recommends: ripgrep, git, python3, libnotify-bin
+Recommends: $RECOMMENDS
 Description: Xiaomi HyperConnect AI (小米互联服务) Linux port
- Unofficial Linux x64 port of Xiaomi HyperConnect AI (miclaw / Super XiaoAi)
+ Unofficial Linux ($ARCH) port of Xiaomi HyperConnect AI (miclaw / Super XiaoAi)
  packaged with Electron 40.2.1 and Linux native Node addons.
 EOF
 
@@ -103,7 +148,6 @@ chmod 0755 "$STAGE/DEBIAN/postinst" "$STAGE/DEBIAN/postrm"
 chmod 0644 "$STAGE/DEBIAN/control"
 
 echo "[3/4] Normalizing permissions and building $DEB_NAME..."
-# Ensure root:root ownership inside archive using --root-owner-group
 dpkg-deb --root-owner-group --build -Zxz "$STAGE" "$DIR/$DEB_NAME"
 
 echo "[4/4] Package created:"

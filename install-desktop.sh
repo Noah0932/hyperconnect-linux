@@ -2,7 +2,12 @@
 set -euo pipefail
 
 DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-APP_DIR="$DIR/HyperConnect_AI"
+ARCH="$(uname -m)"
+if [[ ( "$ARCH" == "aarch64" || "$ARCH" == "arm64" ) && -x "$DIR/HyperConnect_AI-arm64/hyperConnect" ]]; then
+  APP_DIR="$DIR/HyperConnect_AI-arm64"
+else
+  APP_DIR="$DIR/HyperConnect_AI"
+fi
 ICON_SRC="$APP_DIR/resources/icons/png/256x256.png"
 DESKTOP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"

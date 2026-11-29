@@ -1,6 +1,6 @@
-# HyperConnect Continuity for Linux（小米互联服务 Linux x64 移植版）
+# HyperConnect Continuity for Linux（小米互联服务 Linux 移植版）
 
-> 非官方社区兼容项目（源码可见 / All Rights Reserved + PolyForm Strict 1.0.0）：在 Linux x64 桌面上通过独立实现的 Rust 原生守护进程 [`mi-continuity-linux`](./continuity-runtime-linux) 与开源 `adb` / `scrcpy`，对接小米 HyperOS 互联协议（Lyra / mDNS / 小米互传 / 跨设备剪贴板）及手机「妙享桌面」独立应用窗口控制。
+> 非官方社区兼容项目（源码可见 / All Rights Reserved + PolyForm Strict 1.0.0）：在 Linux（`x86_64` / `aarch64`）桌面上通过独立实现的 Rust 原生守护进程 [`mi-continuity-linux`](./continuity-runtime-linux) 与开源 `adb` / `scrcpy`，对接小米 HyperOS 互联协议（Lyra / mDNS / 小米互传 / 跨设备剪贴板）及手机「妙享桌面」独立应用窗口控制。
 
 ---
 
@@ -10,7 +10,7 @@
 - [架构概览](#架构概览)
 - [源码范围与目录结构](#源码范围与目录结构)
 - [快速开始](#快速开始)
-  - [方式一：安装 `.deb` 包（适用于 Release 发行包或本地打包产物）](#方式一安装-deb-包适用于-release-发行包或本地打包产物)
+  - [方式一：安装发行版包或便携版（适用于 Release 发行包或本地打包产物）](#方式一安装发行版包或便携版适用于-release-发行包或本地打包产物)
   - [方式二：从源码编译并替换/启动](#方式二从源码编译并替换启动)
 - [手机端设置与使用指南](#手机端设置与使用指南)（完整操作说明见 [`USAGE.md`](./USAGE.md)）
   - [1. 首次开启妙享桌面 / 应用窗口（无线 ADB 配对）](#1-首次开启妙享桌面--应用窗口无线-adb-配对)
@@ -88,11 +88,18 @@
 │       ├── clipboard.rs / clipboard_files.rs # X11/Wayland 剪贴板监听与文件读取
 │       ├── scrcpy.rs                         # adb/scrcpy 调度、无线配对、导航按键与画质档案控制
 │       └── private.rs / http.rs / lib.rs     # 原子文件持久化与 HTTP 请求辅助
-├── build-deb.sh                              # 将 HyperConnect_AI/ 打包为 hyperconnect-ai_2.0.5.610_amd64.deb
-├── launch.sh                                 # 本地目录直接启动脚本
+├── build-deb.sh                              # 打包生成 .deb（支持 --arch amd64|arm64）
+├── build-rpm.sh                              # 打包生成 .rpm（支持 --arch x86_64|aarch64）
+├── build-arch.sh                             # 调用 packaging/arch/PKGBUILD 生成 .pkg.tar.zst（支持 x86_64/aarch64）
+├── build-appimage.sh                         # 打包生成跨发行版单文件 .AppImage（支持 x86_64/aarch64）
+├── build-tarball.sh                          # 打包生成通用便携 .tar.gz 压缩包（支持 x64/arm64）
+├── prepare-arm64.sh                          # 交叉编译 ARM64 守护进程并组装 HyperConnect_AI-arm64/
+├── build-all.sh                              # 一键构建全部格式（支持 --arch amd64|arm64|all）
+├── packaging/arch/PKGBUILD                   # Arch Linux / Manjaro PKGBUILD 构建描述（x86_64 / aarch64）
+├── launch.sh                                 # 本地目录直接启动脚本（自动识别 x86_64 / aarch64）
 ├── install-desktop.sh                        # 安装当前用户级 .desktop 启动器
-├── .gitignore                                # 忽略 HyperConnect_AI/、*.deb、target/ 与日志
-└── HyperConnect_AI/                          # [需本地准备，已忽略] Electron 40.2.1 应用与资源目录
+├── .gitignore                                # 忽略运行时目录、各类安装包产物、target/ 与日志
+└── HyperConnect_AI/                          # [需本地准备，已忽略] Electron 40.2.1 应用与资源目录（ARM64 为 HyperConnect_AI-arm64/）
     ├── hyperConnect
     └── resources/
         ├── app.asar                          # 已适配 Linux Continuity IPC 与 UI 弹窗的客户端包
@@ -106,16 +113,43 @@
 
 ## 快速开始
 
-### 方式一：安装 `.deb` 包（适用于 Release 发行包或本地打包产物）
+### 方式一：安装发行版包或便携版（适用于 Release 发行包或本地打包产物）
 
-如果你下载了打包好的 `.deb` 文件，或已在本地通过 `./build-deb.sh` 完成构建：
+按你的 Linux 发行版与架构（`amd64/x86_64` 或 `arm64/aarch64`）选择对应包：
 
-```bash
-sudo apt install ./hyperconnect-ai_2.0.5.610_amd64.deb
-hyperconnect-ai
-```
+- **Debian / Ubuntu / Deepin / Mint (`.deb`)**：
+  ```bash
+  sudo apt install ./hyperconnect-ai_2.0.5.610_amd64.deb      # x86_64
+  # sudo apt install ./hyperconnect-ai_2.0.5.610_arm64.deb    # ARM64
+  hyperconnect-ai
+  ```
+- **Fedora / RHEL / openSUSE (`.rpm`)**：
+  ```bash
+  sudo dnf install ./hyperconnect-ai-2.0.5.610-1.x86_64.rpm   # x86_64（openSUSE 用 zypper install）
+  # sudo dnf install ./hyperconnect-ai-2.0.5.610-1.aarch64.rpm # ARM64
+  hyperconnect-ai
+  ```
+- **Arch Linux / Manjaro / Arch ARM (`.pkg.tar.zst`)**：
+  ```bash
+  sudo pacman -U ./hyperconnect-ai-2.0.5.610-1-x86_64.pkg.tar.zst   # x86_64
+  # sudo pacman -U ./hyperconnect-ai-2.0.5.610-1-aarch64.pkg.tar.zst # ARM64
+  hyperconnect-ai
+  ```
+- **跨发行版单文件 (`.AppImage`)**：
+  ```bash
+  chmod +x HyperConnect_AI-2.0.5.610-x86_64.AppImage          # ARM64 为 *-aarch64.AppImage
+  ./HyperConnect_AI-2.0.5.610-x86_64.AppImage
+  ```
+- **通用便携压缩包 (`.tar.gz`)**：
+  ```bash
+  tar -xzf hyperconnect-ai-2.0.5.610-linux-x64.tar.gz         # ARM64 为 *-linux-arm64.tar.gz
+  cd hyperconnect-ai-2.0.5.610-linux-x64
+  ./launch.sh          # 可选：./install-desktop.sh 创建桌面图标
+  ```
 
-安装完成后：
+> **ARM64（aarch64）投屏提示**：由于上游 `scrcpy` 未提供通用 Linux ARM64 静态预编译包，`mi-continuity-linux` 会自动优先查找或回退至系统安装的 `scrcpy` 与 `adb`。在 ARM64 设备上使用「妙享桌面 / 最近应用」前请安装系统包（如 Debian/Ubuntu：`sudo apt install scrcpy adb`；Fedora：`sudo dnf install scrcpy android-tools`；Arch ARM：`sudo pacman -S scrcpy android-tools`）。
+
+系统包（`.deb` / `.rpm` / `.pkg.tar.zst`）安装完成后：
 - 系统应用菜单会自动添加「**小米互联服务 (HyperConnect AI)**」入口（`/usr/share/applications/hyperconnect-ai.desktop`）；
 - 程序安装在 `/opt/hyperconnect-ai/`；
 - 启动器 `/usr/bin/hyperconnect-ai` 会自动设置 `ELECTRON_OZONE_PLATFORM_HINT=auto` 与 `MICLAW_INTERCONNECT_HOST`。
@@ -147,9 +181,10 @@ cp continuity-runtime-linux/target/release/mi-continuity-linux \
 # 可选：写入当前用户应用菜单
 ./install-desktop.sh
 
-# 方式 B：构建 .deb 安装包并安装
-./build-deb.sh
-sudo apt install ./hyperconnect-ai_2.0.5.610_amd64.deb
+# 方式 B：打包为发行版安装包（支持 .deb / .rpm / .pkg.tar.zst / .AppImage / .tar.gz）
+./build-all.sh --arch amd64    # 仅打包 x86_64
+./prepare-arm64.sh             # 交叉编译并组装 HyperConnect_AI-arm64/（需 gcc-aarch64-linux-gnu）
+./build-all.sh --arch all      # 同时打包 x86_64 与 ARM64 全部格式
 ```
 
 ---

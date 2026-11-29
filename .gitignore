@@ -1,5 +1,12 @@
 HyperConnect_AI/
+HyperConnect_AI-arm64/
 continuity-runtime-linux/target/
+.build-cache/
 *.deb
+*.rpm
+*.pkg.tar.zst
+*.tar.gz
+*.tar.xz
+*.AppImage
 .DS_Store
 *.log

@@ -11,7 +11,7 @@ use std::{
 
 pub struct ScrcpyTools {
     pub scrcpy: PathBuf,
-    pub scrcpy_server: PathBuf,
+    pub scrcpy_server: Option<PathBuf>,
     pub adb: PathBuf,
 }
 
@@ -93,6 +93,39 @@ pub const DEFAULT_APPS: &[AppShortcut] = &[
     },
 ];
 
+fn find_executable_in_path(name: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for entry in std::env::split_paths(&path_var) {
+        let candidate = entry.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn find_adb_binary(bundled_dirs: &[PathBuf]) -> Option<PathBuf> {
+    if let Ok(env_adb) = std::env::var("ADB") {
+        let p = PathBuf::from(env_adb);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    for dir in bundled_dirs {
+        let candidate = dir.join("adb");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    for sys in ["/usr/bin/adb", "/usr/local/bin/adb"] {
+        let p = PathBuf::from(sys);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    find_executable_in_path("adb")
+}
+
 pub fn resolve_tools() -> Option<ScrcpyTools> {
     let mut dirs = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
@@ -103,26 +136,51 @@ pub fn resolve_tools() -> Option<ScrcpyTools> {
     dirs.push(PathBuf::from(
         "/opt/hyperconnect-ai/resources/native-interconnect/linux/scrcpy",
     ));
-    for dir in dirs {
+    let adb_fallback = find_adb_binary(&dirs);
+    for dir in &dirs {
         let scrcpy = dir.join("scrcpy");
         let server = dir.join("scrcpy-server");
-        let adb = dir.join("adb");
         if scrcpy.is_file() && server.is_file() {
-            let adb_path = if adb.is_file() {
-                adb
-            } else if Path::new("/usr/bin/adb").is_file() {
-                PathBuf::from("/usr/bin/adb")
-            } else {
-                PathBuf::from("adb")
-            };
+            let adb_path = adb_fallback.clone().unwrap_or_else(|| PathBuf::from("adb"));
             return Some(ScrcpyTools {
                 scrcpy,
-                scrcpy_server: server,
+                scrcpy_server: Some(server),
                 adb: adb_path,
             });
         }
     }
-    None
+
+    // Fallback for architectures/distros (such as Linux ARM64) that use system-packaged
+    // `scrcpy` and `adb` instead of bundled x86_64 binaries.
+    let sys_scrcpy = std::env::var_os("SCRCPY_BIN")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+        .or_else(|| {
+            ["/usr/bin/scrcpy", "/usr/local/bin/scrcpy"]
+                .into_iter()
+                .map(PathBuf::from)
+                .find(|p| p.is_file())
+        })
+        .or_else(|| find_executable_in_path("scrcpy"))?;
+
+    let sys_server = std::env::var_os("SCRCPY_SERVER_PATH")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+        .or_else(|| {
+            [
+                "/usr/share/scrcpy/scrcpy-server",
+                "/usr/local/share/scrcpy/scrcpy-server",
+            ]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|p| p.is_file())
+        });
+
+    Some(ScrcpyTools {
+        scrcpy: sys_scrcpy,
+        scrcpy_server: sys_server,
+        adb: adb_fallback.unwrap_or_else(|| PathBuf::from("adb")),
+    })
 }
 
 pub fn warm_adb_server() {
@@ -607,9 +665,10 @@ fn spawn_scrcpy_for_serial(
     );
 
     let mut cmd = Command::new(&tools.scrcpy);
-    cmd.env("SCRCPY_SERVER_PATH", &tools.scrcpy_server)
-        .env("ADB", &tools.adb)
-        .args(&args);
+    if let Some(ref server) = tools.scrcpy_server {
+        cmd.env("SCRCPY_SERVER_PATH", server);
+    }
+    cmd.env("ADB", &tools.adb).args(&args);
 
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())

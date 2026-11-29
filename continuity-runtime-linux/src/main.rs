@@ -1272,7 +1272,10 @@ fn handle_rpc(
                 None
             };
             let tools = mi_continuity_linux::scrcpy::resolve_tools().ok_or_else(|| {
-                (-32000, "未找到内置 scrcpy 组件，请重新安装软件包".to_owned())
+                (
+                    -32000,
+                    "未找到 scrcpy 组件，请重新安装软件包或安装系统 scrcpy 与 adb".to_owned(),
+                )
             })?;
             let (dev_id, dev_name, peer_ip, mdns_eps, wireless_profile) = {
                 let g = state.lock().unwrap();
@@ -1391,8 +1394,9 @@ fn handle_rpc(
         "interconnect.sendNavigationCommand" => {
             let command = params.get("command").and_then(Value::as_str).unwrap_or("");
             let down = params.get("down").and_then(Value::as_bool);
-            let tools = mi_continuity_linux::scrcpy::resolve_tools()
-                .ok_or_else(|| (-32000, "未找到内置 adb 组件".to_owned()))?;
+            let tools = mi_continuity_linux::scrcpy::resolve_tools().ok_or_else(|| {
+                (-32000, "未找到 adb / scrcpy 组件，请先安装 scrcpy 与 adb".to_owned())
+            })?;
             let (peer_ip, mdns_eps) = {
                 let g = state.lock().unwrap();
                 (
