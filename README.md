@@ -342,3 +342,9 @@ Linux 端未搭载 Windows 闭源免 ADB 私有投屏驱动，妙享桌面与应
 - 本仓库中的原创 Rust 守护进程 [`continuity-runtime-linux`](./continuity-runtime-linux) 及打包/启动脚本采用 **All Rights Reserved + PolyForm Strict License 1.0.0** 授权（详见根目录 [`LICENSE`](./LICENSE) 及 [`Cargo.toml`](./continuity-runtime-linux/Cargo.toml)）：仅允许个人或非商业用途的本地运行、学习与评估；**未经作者书面授权，禁止任何修改、二开（衍生作品）、二次分发或商业使用**。
 - **授权与联系方式**：如需申请二开、分发或商业授权，请发送邮件至 `dongnoah@hotmail.com` 联系作者（`Noah0932`）；常规问题反馈可通过 GitHub Issues 提交。
 - 「小米」、「HyperOS」、「小米互联服务 / HyperConnect」等相关名称、图标与官方客户端二进制的知识产权均归小米公司所有。本项目为独立的社区兼容层与技术研究实现，与小米公司无官方关联。
+
+---
+
+## 社区支持
+
+[Linux.do](https：//linux.do)中文圈科技社区
