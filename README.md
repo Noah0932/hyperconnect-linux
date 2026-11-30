@@ -347,4 +347,4 @@ Linux 端未搭载 Windows 闭源免 ADB 私有投屏驱动，妙享桌面与应
 
 ## 社区支持
 
-[Linux.do](https：//linux.do)中文圈科技社区
+[Linux.do](https://linux.do)中文圈科技社区
