@@ -192,10 +192,12 @@ fn bind_mdns_socket() -> anyhow::Result<UdpSocket> {
     }
 }
 
-fn build_ptr_query(service: &str) -> Vec<u8> {
+fn build_ptr_query(service: &str, unicast_response: bool) -> Vec<u8> {
     let mut pkt = vec![0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
     pkt.extend(encode_dns_name(service));
-    pkt.extend([0x00, 0x0c, 0x00, 0x01]); // PTR, IN
+    let qclass: u16 = if unicast_response { 0x8001 } else { 0x0001 };
+    pkt.extend([0x00, 0x0c]); // PTR
+    pkt.extend(qclass.to_be_bytes());
     pkt
 }
 
@@ -237,14 +239,20 @@ impl MdnsBrowser {
             let _ = self.socket.join_multicast_v4(&MDNS_ADDR, ip);
         }
         // Send separate QDCOUNT=1 packets because Xiaomi's lyra-mdns-core ignores multi-question mDNS queries.
-        let packets: Vec<Vec<u8>> = [
+        // Set QU bit (0x8001) on unicast probes so Android mDNS responders answer directly.
+        let services = [
             "_lyra-mdns._udp.local",
             "_adb-tls-connect._tcp.local",
             "_adb-tls-pairing._tcp.local",
-        ]
-        .into_iter()
-        .map(build_ptr_query)
-        .collect();
+        ];
+        let mcast_packets: Vec<Vec<u8>> = services
+            .iter()
+            .map(|s| build_ptr_query(s, false))
+            .collect();
+        let ucast_packets: Vec<Vec<u8>> = services
+            .iter()
+            .map(|s| build_ptr_query(s, true))
+            .collect();
         let dest = SocketAddrV4::new(MDNS_ADDR, MDNS_PORT);
         for ip in &self.ifaces {
             unsafe {
@@ -259,7 +267,7 @@ impl MdnsBrowser {
                     std::mem::size_of::<libc::in_addr>() as libc::socklen_t,
                 );
             }
-            for pkt in &packets {
+            for pkt in &mcast_packets {
                 let _ = self.socket.send_to(pkt, dest);
             }
         }
@@ -269,7 +277,7 @@ impl MdnsBrowser {
                 let addr = SocketAddr::new(IpAddr::V4(v4), MDNS_PORT);
                 if !is_local_address(addr) && !probed.contains(&v4) {
                     probed.push(v4);
-                    for pkt in &packets {
+                    for pkt in &ucast_packets {
                         let _ = self.socket.send_to(pkt, addr);
                     }
                 }
@@ -281,9 +289,9 @@ impl MdnsBrowser {
     pub fn adb_endpoints(&mut self) -> AdbServiceEndpoints {
         let now = Instant::now();
         self.adb_connect
-            .retain(|_, (_, ts)| now.duration_since(*ts) < Duration::from_secs(90));
+            .retain(|_, (_, ts)| now.duration_since(*ts) < Duration::from_secs(30));
         self.adb_pairing
-            .retain(|_, (_, ts)| now.duration_since(*ts) < Duration::from_secs(90));
+            .retain(|_, (_, ts)| now.duration_since(*ts) < Duration::from_secs(30));
         AdbServiceEndpoints {
             connect: self.adb_connect.values().map(|(a, _)| *a).collect(),
             pairing: self.adb_pairing.values().map(|(a, _)| *a).collect(),
@@ -306,10 +314,10 @@ impl MdnsBrowser {
                 Err(_) => break,
             }
         }
-        // Expire entries unseen for > 90s
+        // Expire entries unseen for > 20s (5 missed 4s poll cycles)
         let now = Instant::now();
         self.endpoints
-            .retain(|_, ep| now.duration_since(ep.last_seen) < Duration::from_secs(90));
+            .retain(|_, ep| now.duration_since(ep.last_seen) < Duration::from_secs(20));
         self.endpoints.values().cloned().collect()
     }
 
@@ -524,7 +532,10 @@ mod tests {
         assert!(is_usable_lan_ipv4(Ipv4Addr::new(192, 168, 1, 12)));
         assert!(is_usable_lan_ipv4(Ipv4Addr::new(10, 0, 0, 2)));
 
-        let pkt = build_ptr_query("_lyra-mdns._udp.local");
+        let pkt = build_ptr_query("_lyra-mdns._udp.local", false);
         assert_eq!(u16::from_be_bytes([pkt[4], pkt[5]]), 1);
+        assert_eq!(&pkt[pkt.len() - 2..], &[0x00, 0x01]);
+        let qu_pkt = build_ptr_query("_lyra-mdns._udp.local", true);
+        assert_eq!(&qu_pkt[qu_pkt.len() - 2..], &[0x80, 0x01]);
     }
 }

@@ -175,6 +175,8 @@ struct RuntimeState {
     cached_endpoints: Vec<CachedEndpoint>,
     manual_probe_ips: Vec<IpAddr>,
     adb_endpoints: mi_continuity_linux::mdns::AdbServiceEndpoints,
+    adb_any_ready: bool,
+    adb_ready_ips: Vec<IpAddr>,
     devices: HashMap<SocketAddr, DeviceEntry>,
     selected_device_id: Option<String>,
     active_transfer: Option<ActiveTransfer>,
@@ -210,11 +212,14 @@ impl RuntimeState {
                     idx == 0
                 };
                 let mirror_cap = d.online && d.same_account && scrcpy_ready && d.device_type == "phone";
+                let adb_ready = d.online
+                    && (self.adb_any_ready || self.adb_ready_ips.contains(&d.addr.ip()));
                 json!({
                     "id": d.id,
                     "name": d.name,
                     "type": d.device_type,
                     "online": d.online,
+                    "adbReady": adb_ready,
                     "selected": selected,
                     "sameAccount": d.same_account,
                     "history": true,
@@ -498,8 +503,11 @@ fn start_supervisor(state: Arc<Mutex<RuntimeState>>, tx: mpsc::Sender<Vec<u8>>, 
                 }
             }
 
-            if refresh || last_adb_scan.elapsed() >= Duration::from_secs(8) {
-                adb_peer_ips = mi_continuity_linux::scrcpy::known_adb_peer_ips();
+            let mut adb_snapshot_update: Option<(bool, Vec<IpAddr>)> = None;
+            if refresh || last_adb_scan.elapsed() >= Duration::from_secs(4) {
+                let (peer_ips, any_ready, ready_ips) = mi_continuity_linux::scrcpy::known_adb_snapshot();
+                adb_peer_ips = peer_ips;
+                adb_snapshot_update = Some((any_ready, ready_ips));
                 last_adb_scan = Instant::now();
             }
 
@@ -550,6 +558,15 @@ fn start_supervisor(state: Arc<Mutex<RuntimeState>>, tx: mpsc::Sender<Vec<u8>>, 
                 let mut changed = false;
                 {
                     let mut g = state.lock().unwrap();
+                    if let Some((any_ready, ready_ips)) = adb_snapshot_update.take() {
+                        if g.adb_any_ready != any_ready || g.adb_ready_ips != ready_ips {
+                            g.adb_any_ready = any_ready;
+                            g.adb_ready_ips = ready_ips;
+                            if !g.devices.is_empty() {
+                                changed = true;
+                            }
+                        }
+                    }
                     if let Some(ref updated_cache) = cache_to_save {
                         g.cached_endpoints = updated_cache.clone();
                         save_cached_endpoints(&g.data_dir, updated_cache);
@@ -1487,6 +1504,8 @@ fn handle_rpc(
                         target, pair_code, &mdns_eps,
                     ) {
                         Ok((ip_opt, adb_ready, msg)) => {
+                            let (_, any_ready, ready_ips) =
+                                mi_continuity_linux::scrcpy::known_adb_snapshot();
                             {
                                 let mut g = state.lock().unwrap();
                                 if let Some(ip) = ip_opt {
@@ -1494,8 +1513,11 @@ fn handle_rpc(
                                         g.manual_probe_ips.push(ip);
                                     }
                                 }
+                                g.adb_any_ready = any_ready;
+                                g.adb_ready_ips = ready_ips;
                                 g.force_mdns_refresh = true;
                             }
+                            emit_devices(state, tx);
                             let deadline = Instant::now() + Duration::from_millis(1200);
                             let mut dev_count =
                                 state.lock().map(|g| g.devices.len()).unwrap_or(0);
@@ -1972,6 +1994,8 @@ fn main() {
         cached_endpoints,
         manual_probe_ips: Vec::new(),
         adb_endpoints: Default::default(),
+        adb_any_ready: false,
+        adb_ready_ips: Vec::new(),
         devices: HashMap::new(),
         selected_device_id: None,
         active_transfer: None,
@@ -2086,6 +2110,8 @@ mod tests {
             cached_endpoints: Vec::new(),
             manual_probe_ips: Vec::new(),
             adb_endpoints: Default::default(),
+            adb_any_ready: false,
+            adb_ready_ips: vec!["192.168.1.3".parse().unwrap()],
             devices,
             selected_device_id: Some("dev-b".into()),
             active_transfer: None,
@@ -2098,10 +2124,12 @@ mod tests {
         assert_eq!(list.len(), 2);
         assert_eq!(list[0]["id"], "dev-a");
         assert_eq!(list[0]["selected"], false);
+        assert_eq!(list[0]["adbReady"], false);
         assert_eq!(list[0]["interconnectEligible"], true);
         assert_eq!(list[0]["capabilities"]["clipboard"], true);
         assert_eq!(list[1]["id"], "dev-b");
         assert_eq!(list[1]["selected"], true);
+        assert_eq!(list[1]["adbReady"], true);
     }
 
     #[test]

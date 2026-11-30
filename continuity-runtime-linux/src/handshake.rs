@@ -646,16 +646,16 @@ pub fn sync_target(
         );
         let last_activity = last_received.max(transport.last_peer_activity());
         if authenticated {
-            if last_activity.elapsed() >= Duration::from_secs(5)
-                && last_kcp_ping.is_none_or(|t| t.elapsed() >= Duration::from_secs(5))
+            if last_activity.elapsed() >= Duration::from_secs(4)
+                && last_kcp_ping.is_none_or(|t| t.elapsed() >= Duration::from_secs(4))
             {
                 let _ = transport.ping();
                 last_kcp_ping = Some(Instant::now());
             }
-            if last_activity.elapsed() >= Duration::from_secs(18)
+            if last_activity.elapsed() >= Duration::from_secs(10)
                 || transport
                     .unacked_elapsed()
-                    .is_some_and(|d| d >= Duration::from_secs(8))
+                    .is_some_and(|d| d >= Duration::from_secs(6))
             {
                 anyhow::bail!("Phone connection timed out");
             }

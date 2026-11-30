@@ -314,7 +314,31 @@ pub fn parse_adb_peer_ips(devices_output: &str, mdns_output: &str) -> Vec<IpAddr
     ips
 }
 
-pub fn known_adb_peer_ips() -> Vec<IpAddr> {
+pub fn parse_adb_ready_info(devices_output: &str) -> (bool, Vec<IpAddr>) {
+    let mut any_ready = false;
+    let mut ready_ips = Vec::new();
+    for line in devices_output.lines().skip(1) {
+        let mut cols = line.split_whitespace();
+        let Some(serial) = cols.next() else {
+            continue;
+        };
+        if cols.next() != Some("device") {
+            continue;
+        }
+        if let Ok(sock) = serial.parse::<SocketAddr>() {
+            let ip = sock.ip();
+            if !ip.is_loopback() && !ready_ips.contains(&ip) {
+                ready_ips.push(ip);
+            }
+        } else {
+            // USB serial or adb-tls mDNS alias counts as ready across the active phone.
+            any_ready = true;
+        }
+    }
+    (any_ready, ready_ips)
+}
+
+pub fn known_adb_snapshot() -> (Vec<IpAddr>, bool, Vec<IpAddr>) {
     let adb = match resolve_tools() {
         Some(t) => t.adb,
         None => {
@@ -337,7 +361,13 @@ pub fn known_adb_peer_ips() -> Vec<IpAddr> {
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
-    parse_adb_peer_ips(&devs, &mdns)
+    let peer_ips = parse_adb_peer_ips(&devs, &mdns);
+    let (any_ready, ready_ips) = parse_adb_ready_info(&devs);
+    (peer_ips, any_ready, ready_ips)
+}
+
+pub fn known_adb_peer_ips() -> Vec<IpAddr> {
+    known_adb_snapshot().0
 }
 
 fn query_adb_devices_only(adb: &Path) -> AdbDeviceStatus {
@@ -871,6 +901,15 @@ mod tests {
 
         let empty = "List of devices attached\n\n";
         assert_eq!(parse_adb_devices(empty), AdbDeviceStatus::NoneFound);
+        assert_eq!(parse_adb_ready_info(empty), (false, vec![]));
+        assert_eq!(
+            parse_adb_ready_info("List of devices attached\n192.168.1.8:35201\tdevice\nabcd\tunauthorized\n"),
+            (false, vec!["192.168.1.8".parse::<IpAddr>().unwrap()])
+        );
+        assert_eq!(
+            parse_adb_ready_info("List of devices attached\n3a733d19\tdevice\n"),
+            (true, vec![])
+        );
     }
 
     #[test]

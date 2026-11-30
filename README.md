@@ -7,6 +7,7 @@
 ## 目录
 
 - [核心特性](#核心特性)
+- [界面预览](#界面预览)
 - [架构概览](#架构概览)
 - [源码范围与目录结构](#源码范围与目录结构)
 - [快速开始](#快速开始)
@@ -34,6 +35,73 @@
 | **妙享桌面与最近应用** | 内置 `adb` + `scrcpy` | 支持整屏镜像与单应用独立虚拟屏窗口（带透明背景 HyperOS 应用图标与顶部状态栏） |
 | **无线画质/流畅切换** | 应用内开关 + 守护进程持久化 | 支持「无线高清」（`2400px / 6M / H.265`）与「无线流畅」（`1600px / 3M / H.265`）一键切换；USB 有线自动满画质 |
 | **应用内配对弹窗** | 同主题模态框 + 加载过渡 | 无需 `zenity` 等外部依赖，支持无线 ADB 配对码配对、局域网扫描、指定 IP 探测与失败重连检测 |
+
+---
+
+## 界面预览
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/images/mirrored-windows.jpg" alt="Linux 桌面多窗口投屏实景" width="100%" />
+      <br />
+      <sub><b>多窗口妙享桌面：</b>整屏镜像与「笔记」「相册」单应用独立虚拟屏同屏运行</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/images/device-workbench.png" alt="手机工作台与妙享桌面" width="100%" />
+      <br />
+      <sub><b>手机工作台：</b>无线高清/流畅一键切换、妙享桌面与单应用独立窗口入口</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/images/wireless-pair-modal.png" alt="应用内无线 ADB 配对弹窗" width="100%" />
+      <br />
+      <sub><b>无线调试配对：</b>无需外部依赖的应用内配对码输入与局域网 IP 探测弹窗</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/images/settings-interconnect.png" alt="设备互联设置页面" width="100%" />
+      <br />
+      <sub><b>设备互联设置：</b>跨设备剪贴板、互传接收目录、隐藏标题栏与无线投屏模式</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/images/file-transfer.png" alt="小米互传设备发现页面" width="100%" />
+      <br />
+      <sub><b>小米互传：</b>局域网 mDNS 设备发现与双向文件收发面板</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/images/cloud-album.png" alt="小米云服务相册" width="100%" />
+      <br />
+      <sub><b>云服务 · 相册：</b>浏览与筛选云端照片、相册、视频及传输队列</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/images/cloud-notes.jpg" alt="小米云服务笔记与笔记助手" width="100%" />
+      <br />
+      <sub><b>云服务 · 笔记：</b>富文本云笔记浏览编辑与右侧 AI 笔记助手</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/images/cloud-find-device.jpg" alt="小米云服务查找设备" width="100%" />
+      <br />
+      <sub><b>云服务 · 查找设备：</b>实时查看同账号下手机与穿戴设备在线状态及定位</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/images/super-xiaoai.jpg" alt="超级小爱对话窗口" width="100%" />
+      <br />
+      <sub><b>超级小爱：</b>AI 对话、本地文件接入与技能调用</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/images/settings-mijia.png" alt="米家家庭访问设置" width="100%" />
+      <br />
+      <sub><b>米家联动设置：</b>勾选授权 AI 助手访问的米家家庭列表</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -96,6 +164,7 @@
 ├── prepare-arm64.sh                          # 交叉编译 ARM64 守护进程并组装 HyperConnect_AI-arm64/
 ├── build-all.sh                              # 一键构建全部格式（支持 --arch amd64|arm64|all）
 ├── packaging/arch/PKGBUILD                   # Arch Linux / Manjaro PKGBUILD 构建描述（x86_64 / aarch64）
+├── docs/images/                              # README 与 USAGE 使用说明截图资源
 ├── launch.sh                                 # 本地目录直接启动脚本（自动识别 x86_64 / aarch64）
 ├── install-desktop.sh                        # 安装当前用户级 .desktop 启动器
 ├── .gitignore                                # 忽略运行时目录、各类安装包产物、target/ 与日志
@@ -205,7 +274,7 @@ Linux 端未搭载 Windows 闭源免 ADB 私有投屏驱动，妙享桌面与应
 
 ### 2. 无线投屏模式切换（高清 / 流畅）
 
-在手机工作台的 **「妙享桌面」卡片右上角**，以及 **设置 → 互联互通 → 妙享桌面** 中，均可切换无线投屏模式（修改后持久化保存，重开投屏窗口生效）：
+在手机工作台的 **「妙享桌面」卡片右上角**，以及 **设置 → 设备互联 → 妙享桌面** 中，均可切换无线投屏模式（修改后持久化保存，重开投屏窗口生效）：
 
 | 模式 | 参数配置 | 适用场景 |
 |---|---|---|
