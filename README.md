@@ -135,7 +135,7 @@
 
 ## 源码范围与目录结构
 
-为遵循版权边界，**本 Git 仓库仅托管原创 Rust 守护进程源码与打包/启动脚本**（采用 `All Rights Reserved + PolyForm Strict 1.0.0` 授权，详见 [`LICENSE`](./LICENSE)）；官方客户端运行时目录 `HyperConnect_AI/` 及 `.deb` 构建产物已在 [`.gitignore`](./.gitignore) 中排除，不随源码仓库提交。
+为遵循版权边界，**本 Git 仓库仅托管原创 Rust 守护进程源码与打包/启动脚本**（采用 `All Rights Reserved + PolyForm Strict 1.0.0` 授权，详见 [`LICENSE`](./LICENSE)）；官方客户端运行时目录 `HyperConnect_AI/`、`HyperConnect_AI-arm64/` 及各类安装包构建产物（`.deb` / `.rpm` / `.pkg.tar.zst` / `.AppImage` / `.tar.gz`）已在 [`.gitignore`](./.gitignore) 中排除，不随源码仓库提交。
 
 ```text
 .
@@ -295,13 +295,18 @@ Linux 端未搭载 Windows 闭源免 ADB 私有投屏驱动，妙享桌面与应
 
 ## 技术实现细节
 
-- **断连检测与设备去重**：Lyra 会话在无流量时每 5 秒发送 KCP `ping()` 心跳，超过 18 秒无对端活跃响应或连续 8 秒未确认即判定离线并触发状态同步；设备列表按 `id` 排序去重，避免重复或虚假「已连接」状态。
-- **投屏流畅度细节**：
+- **断连检测、状态细分与设备去重**：
+  - Lyra 会话在无流量时每 **4 秒**发送 KCP `ping()` 心跳，超过 **10 秒**无对端活跃响应或连续 **6 秒**未确认即判定离线；mDNS 未复现端点 TTL 收紧至 **20 秒**（ADB 记录 **30 秒**）并在单播探测包携带 `QU`（`0x8001`）标记；
+  - 守护进程实时追踪 `adbReady` 状态并输出至设备列表，区分「**局域网连接（投屏未配对）** / **仅互传/剪贴板（投屏未配对）**」与「**局域网连接 · 投屏已就绪**」，按设备 `id` 排序去重，避免虚假「已连接」状态。
+- **投屏流畅度与快捷控制**：
   - 不额外堆叠 `--video-buffer`，消除无线/有线下的缓冲拖影与打字粘滞感；
   - 启用 `persist.security.adbinput=1` 时自动附带 `--no-mouse-hover`，防止鼠标移动触发大量 `ACTION_HOVER_MOVE` 导致 Android 输入法 ANR；
-  - 支持 `interconnect.sendNavigationCommand`（返回 / 桌面 / 最近任务 `adb shell input keyevent`）。
-- **Electron 40.2.1 / Chromium 144 兼容修复**：
+  - 支持 `interconnect.sendNavigationCommand`（返回 / 桌面 / 最近任务 `adb shell input keyevent`），并在 Linux 设置页展示与 `scrcpy` 实际按键一致的快捷键说明（`Alt+S` / `Alt+H` / `Alt+B`）。
+- **Electron 40.2.1 / Chromium 144 与 Linux UI/崩溃修复**：
   - 修复 `quickLock.js` 中可能导致 Chromium GPU 进程异常退出的 `--use-gl=egl` 参数；
+  - 使用 Linux 无边框 DOM 标题栏与窗口缩放控件替代 Chromium `titleBarOverlay` 覆盖层，消除设置弹窗与右侧助手栏 `[+]` 按钮右上角白块遮挡，并加宽小米互传设备球标题栏避免长设备名截断；
+  - 将小米互传通知弹窗切换为高对比卡片样式，动作按钮文案适配 Linux（`打开` / `存储位置查看`）；
+  - 将运行时内置 `sharp` 从 `0.33.5`（`libvips@1.0.4`）升级至 **`0.34.5`**（`@img/sharp-libvips-*@1.2.4`），彻底解决 Linux 互传发送图片/视频生成缩略图时触发 `VImage8.h` 断言 `SIGABRT` 闪退的问题；
   - 使用系统 `libsecret`（`keytar`）与系统 `python3` / `git` / `ripgrep`。
 
 ---
