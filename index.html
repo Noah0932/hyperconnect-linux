@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>HyperConnect Continuity for Linux Package Repos</title></head>
+<body>
+<h1>HyperConnect Continuity for Linux — 软件源</h1>
+<h2>APT (Debian / Ubuntu / Deepin)</h2>
+<pre>curl -fsSL https://noah0932.github.io/hyperconnect-linux/hyperconnect-ai.gpg | sudo tee /usr/share/keyrings/hyperconnect-ai.gpg &gt;/dev/null
+echo "deb [signed-by=/usr/share/keyrings/hyperconnect-ai.gpg] https://github.com/Noah0932/hyperconnect-linux/releases/latest/download/ ./" | sudo tee /etc/apt/sources.list.d/hyperconnect-ai.list
+sudo apt update &amp;&amp; sudo apt install hyperconnect-ai</pre>
+<h2>DNF / YUM (Fedora / RHEL / openSUSE)</h2>
+<pre>sudo curl -fsSL https://noah0932.github.io/hyperconnect-linux/rpm/hyperconnect-ai.repo -o /etc/yum.repos.d/hyperconnect-ai.repo
+sudo dnf install hyperconnect-ai</pre>
+<h2>Pacman (Arch / Manjaro)</h2>
+<pre># x86_64 添加到 /etc/pacman.conf（aarch64 将 x86_64 替换为 aarch64）：
+[hyperconnect-ai-x86_64]
+SigLevel = Optional TrustAll
+Server = https://github.com/Noah0932/hyperconnect-linux/releases/latest/download
+
+sudo pacman -Sy hyperconnect-ai</pre>
+<h2>Homebrew (Linuxbrew)</h2>
+<pre>brew tap Noah0932/tap
+brew install hyperconnect-ai</pre>
+</body>
+</html>

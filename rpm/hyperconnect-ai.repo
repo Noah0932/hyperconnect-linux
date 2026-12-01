@@ -1,0 +1,7 @@
+[hyperconnect-ai]
+name=HyperConnect Continuity for Linux
+baseurl=https://noah0932.github.io/hyperconnect-linux/rpm
+enabled=1
+gpgcheck=0
+repo_gpgcheck=1
+gpgkey=https://noah0932.github.io/hyperconnect-linux/hyperconnect-ai.asc
