@@ -1,0 +1,74 @@
+# Maintainer: Noah0932 <dongnoah@hotmail.com>
+pkgname=hyperconnect-ai-bin
+pkgver=2.0.5.610
+pkgrel=1
+pkgdesc="Xiaomi HyperConnect AI (小米互联服务) Linux port with native Continuity runtime"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Noah0932/hyperconnect-linux"
+license=('LicenseRef-PolyForm-Strict-1.0.0')
+depends=('gtk3' 'libnotify' 'nss' 'libxss' 'libxtst' 'xdg-utils' 'at-spi2-core' 'libdrm' 'mesa' 'alsa-lib' 'libsecret' 'sqlite')
+optdepends=(
+  'scrcpy: screen mirroring & app windows (required on ARM64)'
+  'android-tools: adb wireless debugging & USB mirroring'
+  'ripgrep: fast code search'
+  'git: repository tools'
+  'python: script tools'
+)
+provides=('hyperconnect-ai')
+conflicts=('hyperconnect-ai')
+options=('!strip' '!debug')
+source_x86_64=("hyperconnect-ai-${pkgver}-linux-x64.tar.gz::https://github.com/Noah0932/hyperconnect-linux/releases/download/v${pkgver}/hyperconnect-ai-${pkgver}-linux-x64.tar.gz")
+source_aarch64=("hyperconnect-ai-${pkgver}-linux-arm64.tar.gz::https://github.com/Noah0932/hyperconnect-linux/releases/download/v${pkgver}/hyperconnect-ai-${pkgver}-linux-arm64.tar.gz")
+sha256sums_x86_64=('2b9912b03e7e194859c339e2d88f792e9294f38e6e77003f6c9c26516d08ee46')
+sha256sums_aarch64=('6337b66147436ef7129f8df0c7fd015b4dbd7cdc5439c2efe77bab4152d7c536')
+
+package() {
+  local _tar_arch="x64"
+  if [[ "${CARCH}" == "aarch64" ]]; then
+    _tar_arch="arm64"
+  fi
+  local _root="${srcdir}/hyperconnect-ai-${pkgver}-linux-${_tar_arch}"
+  local _app="${_root}/HyperConnect_AI"
+
+  install -d "${pkgdir}/opt/hyperconnect-ai" \
+             "${pkgdir}/usr/bin" \
+             "${pkgdir}/usr/share/applications" \
+             "${pkgdir}/usr/share/icons/hicolor/256x256/apps" \
+             "${pkgdir}/usr/share/licenses/${pkgname}"
+
+  cp -a "${_app}/." "${pkgdir}/opt/hyperconnect-ai/"
+  install -Dm644 "${_root}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+
+  cat > "${pkgdir}/opt/hyperconnect-ai/hyperconnect-ai" <<'EOF'
+#!/usr/bin/env bash
+export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
+if [[ -z "${MICLAW_INTERCONNECT_HOST:-}" && -x /opt/hyperconnect-ai/resources/native-interconnect/linux/mi-continuity-linux ]]; then
+  export MICLAW_INTERCONNECT_HOST="/opt/hyperconnect-ai/resources/native-interconnect/linux/mi-continuity-linux"
+fi
+exec /opt/hyperconnect-ai/hyperConnect "$@"
+EOF
+  chmod 0755 "${pkgdir}/opt/hyperconnect-ai/hyperconnect-ai"
+  ln -s /opt/hyperconnect-ai/hyperconnect-ai "${pkgdir}/usr/bin/hyperconnect-ai"
+
+  if [[ -f "${pkgdir}/opt/hyperconnect-ai/chrome-sandbox" ]]; then
+    chmod 4755 "${pkgdir}/opt/hyperconnect-ai/chrome-sandbox" || true
+  fi
+
+  install -Dm644 "${_app}/resources/icons/png/256x256.png" \
+                 "${pkgdir}/usr/share/icons/hicolor/256x256/apps/hyperconnect-ai.png"
+
+  cat > "${pkgdir}/usr/share/applications/hyperconnect-ai.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=小米互联服务 (HyperConnect AI)
+Name[zh_CN]=小米互联服务
+GenericName=HyperConnect AI
+Comment=Xiaomi HyperConnect & Super XiaoAi AI Assistant (Linux Port)
+Exec=/usr/bin/hyperconnect-ai %U
+Icon=hyperconnect-ai
+Terminal=false
+Categories=Utility;Network;
+StartupWMClass=小米互联服务
+EOF
+  chmod 0644 "${pkgdir}/usr/share/applications/hyperconnect-ai.desktop"
+}

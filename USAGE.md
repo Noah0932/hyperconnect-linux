@@ -23,7 +23,37 @@
 
 ## 一、安装与启动
 
-### 方式 1：安装各发行版格式包（根据自己的发行版与架构决定：`amd64/x86_64` 或 `arm64/aarch64`）
+### 方式 1（推荐）：通过包管理器软件源安装
+
+- **Debian / Ubuntu / Deepin / Mint（APT 源）**：
+  ```bash
+  curl -fsSL https://noah0932.github.io/hyperconnect-linux/hyperconnect-ai.gpg \
+    | sudo tee /usr/share/keyrings/hyperconnect-ai.gpg >/dev/null
+  echo "deb [signed-by=/usr/share/keyrings/hyperconnect-ai.gpg] https://github.com/Noah0932/hyperconnect-linux/releases/latest/download/ ./" \
+    | sudo tee /etc/apt/sources.list.d/hyperconnect-ai.list
+  sudo apt update && sudo apt install hyperconnect-ai
+  ```
+- **Fedora / RHEL / openSUSE（DNF 源）**：
+  ```bash
+  sudo curl -fsSL https://noah0932.github.io/hyperconnect-linux/rpm/hyperconnect-ai.repo \
+    -o /etc/yum.repos.d/hyperconnect-ai.repo
+  sudo dnf install hyperconnect-ai
+  ```
+- **Arch Linux / Manjaro / Arch ARM（Pacman 源）**：
+  在 `/etc/pacman.conf` 添加（`aarch64` 请把 `x86_64` 替换为 `aarch64`）：
+  ```ini
+  [hyperconnect-ai-x86_64]
+  SigLevel = Optional TrustAll
+  Server = https://github.com/Noah0932/hyperconnect-linux/releases/latest/download
+  ```
+  国内环境亦可使用 CNB Releases 作为 `Server = https://cnb.cool/noah0932/hyperconnect-linux/-/releases/download/v2.0.5.610`，随后执行 `sudo pacman -Sy hyperconnect-ai`。
+- **Homebrew（Linuxbrew）**：
+  ```bash
+  brew tap Noah0932/tap
+  brew install hyperconnect-ai
+  ```
+
+### 方式 2：手动下载发行版格式包（根据自己的发行版与架构决定：`amd64/x86_64` 或 `arm64/aarch64`）
 
 - **Debian / Ubuntu / Deepin / Mint (`.deb`)**：
   ```bash
@@ -61,7 +91,7 @@
   hyperconnect-ai
   ```
 
-### 方式 2：直接从本地目录启动
+### 方式 3：直接从本地目录启动
 
 如果使用的是本地解压目录（包含 `HyperConnect_AI/`）：
 

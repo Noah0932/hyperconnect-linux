@@ -11,8 +11,9 @@
 - [架构概览](#架构概览)
 - [源码范围与目录结构](#源码范围与目录结构)
 - [快速开始](#快速开始)
-  - [方式一：安装发行版包或便携版（适用于 Release 发行包或本地打包产物）](#方式一安装发行版包或便携版适用于-release-发行包或本地打包产物)
-  - [方式二：从源码编译并替换/启动](#方式二从源码编译并替换启动)
+  - [方式一：通过包管理器安装（APT / DNF / Pacman / Homebrew）](#方式一通过包管理器安装apt--dnf--pacman--homebrew)
+  - [方式二：手动下载安装包或便携版（适用于 Release 发行包或本地打包产物）](#方式二手动下载安装包或便携版适用于-release-发行包或本地打包产物)
+  - [方式三：从源码编译并替换/启动](#方式三从源码编译并替换启动)
 - [手机端设置与使用指南](#手机端设置与使用指南)（完整操作说明见 [`USAGE.md`](./USAGE.md)）
   - [1. 首次开启妙享桌面 / 应用窗口（无线 ADB 配对）](#1-首次开启妙享桌面--应用窗口无线-adb-配对)
   - [2. 无线投屏模式切换（高清 / 流畅）](#2-无线投屏模式切换高清--流畅)
@@ -164,6 +165,7 @@
 ├── prepare-arm64.sh                          # 交叉编译 ARM64 守护进程并组装 HyperConnect_AI-arm64/
 ├── build-all.sh                              # 一键构建全部格式（支持 --arch amd64|arm64|all）
 ├── packaging/arch/PKGBUILD                   # Arch Linux / Manjaro PKGBUILD 构建描述（x86_64 / aarch64）
+├── packaging/aur-bin/                        # AUR hyperconnect-ai-bin 的 PKGBUILD 与 .SRCINFO
 ├── docs/images/                              # README 与 USAGE 使用说明截图资源
 ├── launch.sh                                 # 本地目录直接启动脚本（自动识别 x86_64 / aarch64）
 ├── install-desktop.sh                        # 安装当前用户级 .desktop 启动器
@@ -182,7 +184,43 @@
 
 ## 快速开始
 
-### 方式一：安装发行版包或便携版（适用于 Release 发行包或本地打包产物）
+### 方式一：通过包管理器安装（APT / DNF / Pacman / Homebrew）
+
+本项目已配置多套标准 Linux 软件源（均校验 GPG 签名与 SHA-256）：
+
+- **Debian / Ubuntu / Deepin / Mint（APT 源）**：
+  ```bash
+  curl -fsSL https://noah0932.github.io/hyperconnect-linux/hyperconnect-ai.gpg \
+    | sudo tee /usr/share/keyrings/hyperconnect-ai.gpg >/dev/null
+  echo "deb [signed-by=/usr/share/keyrings/hyperconnect-ai.gpg] https://github.com/Noah0932/hyperconnect-linux/releases/latest/download/ ./" \
+    | sudo tee /etc/apt/sources.list.d/hyperconnect-ai.list
+  sudo apt update && sudo apt install hyperconnect-ai
+  ```
+- **Fedora / RHEL / openSUSE（DNF / YUM 源）**：
+  ```bash
+  sudo curl -fsSL https://noah0932.github.io/hyperconnect-linux/rpm/hyperconnect-ai.repo \
+    -o /etc/yum.repos.d/hyperconnect-ai.repo
+  sudo dnf install hyperconnect-ai
+  ```
+- **Arch Linux / Manjaro / Arch ARM（Pacman 源）**：
+  在 `/etc/pacman.conf` 末尾添加对应架构仓库（`aarch64` 请将 `x86_64` 替换为 `aarch64`；国内网络也可将 `Server` 改为 `https://cnb.cool/noah0932/hyperconnect-linux/-/releases/download/v2.0.5.610`）：
+  ```ini
+  [hyperconnect-ai-x86_64]
+  SigLevel = Optional TrustAll
+  Server = https://github.com/Noah0932/hyperconnect-linux/releases/latest/download
+  ```
+  然后安装：
+  ```bash
+  sudo pacman -Sy hyperconnect-ai
+  ```
+  > 注：`packaging/aur-bin/` 中也提供了 `hyperconnect-ai-bin` 的 `PKGBUILD` 与 `.SRCINFO`（本地可执行 `cd packaging/aur-bin && makepkg -si` 安装）。
+- **Homebrew（Linuxbrew）**：
+  ```bash
+  brew tap Noah0932/tap
+  brew install hyperconnect-ai
+  ```
+
+### 方式二：手动下载安装包或便携版（适用于 Release 发行包或本地打包产物）
 
 按你的 Linux 发行版与架构（`amd64/x86_64` 或 `arm64/aarch64`）选择对应包：
 
@@ -223,7 +261,7 @@
 - 程序安装在 `/opt/hyperconnect-ai/`；
 - 启动器 `/usr/bin/hyperconnect-ai` 会自动设置 `ELECTRON_OZONE_PLATFORM_HINT=auto` 与 `MICLAW_INTERCONNECT_HOST`。
 
-### 方式二：从源码编译并替换/启动
+### 方式三：从源码编译并替换/启动
 
 #### 1. 环境准备
 
