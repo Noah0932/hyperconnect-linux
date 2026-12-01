@@ -22,6 +22,7 @@
 - [兼容性与已知限制](#兼容性与已知限制)
 - [运行时数据与日志目录](#运行时数据与日志目录)
 - [许可协议与免责声明](#许可协议与免责声明)
+- [社区支持](#社区支持)
 
 ---
 
@@ -110,7 +111,7 @@
 
 ```text
 +-------------------------------------------------------------------+
-|  HyperConnect Electron 客户端 (Linux x64, Electron 40.2.1)        |
+|  HyperConnect Electron 客户端 (Linux x86_64 / ARM64, Electron 40.2.1)|
 |  - 设备工作台 UI / 无线画质切换 / 应用内无线 ADB 配对弹窗         |
 +---------------------------------+---------------------------------+
                                   | Unix Socket JSON-RPC 2.0
@@ -186,7 +187,11 @@
 
 ### 方式一：通过包管理器安装（APT / DNF / Pacman / Homebrew）
 
-本项目已配置多套标准 Linux 软件源（均校验 GPG 签名与 SHA-256）：
+本项目已配置多套标准 Linux 软件源（均校验 GPG 签名与 SHA-256），更多源配置与离线安装包也可直接访问：
+- 软件源汇总页：https://noah0932.github.io/hyperconnect-linux/
+- GitHub Releases：https://github.com/Noah0932/hyperconnect-linux/releases
+- CNB Releases（国内镜像）：https://cnb.cool/noah0932/hyperconnect-linux/-/releases
+- Homebrew Tap 仓库：https://github.com/Noah0932/homebrew-tap
 
 - **Debian / Ubuntu / Deepin / Mint（APT 源）**：
   ```bash
