@@ -72,6 +72,16 @@ pub(crate) struct CachedItem {
     pub content: CachedContent,
 }
 
+#[derive(Clone)]
+pub(crate) enum SnapshotPoll {
+    /// Background selection pipe read is still in flight (`completed_gen < latest_gen`),
+    /// or the Wayland connection closed before resolving the current generation.
+    Pending,
+    /// Latest advertised Wayland selection has finished resolving (including `None`
+    /// for an empty selection or unsupported/unreadable offer).
+    Ready(Option<CachedItem>),
+}
+
 pub(crate) enum ConnectOutcome {
     Connected(WaylandClipboard),
     /// Connected to a Wayland compositor, but neither `ext_data_control_manager_v1`
@@ -129,23 +139,35 @@ impl SharedState {
         }
     }
 
-    fn wait_until_gen(&self, target_gen: u64, timeout: Duration) -> Option<CachedItem> {
+    fn wait_until_settled(&self, timeout: Duration) -> SnapshotPoll {
         let deadline = Instant::now() + timeout;
-        let mut snap = self.snapshot.lock().ok()?;
-        while snap.completed_gen < target_gen && self.alive.load(Ordering::Acquire) {
+        let Ok(mut snap) = self.snapshot.lock() else {
+            return SnapshotPoll::Pending;
+        };
+        loop {
+            let target = self.latest_gen.load(Ordering::Acquire);
+            if snap.completed_gen >= target {
+                return SnapshotPoll::Ready(snap.item.clone());
+            }
+            if !self.alive.load(Ordering::Acquire) {
+                return SnapshotPoll::Pending;
+            }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                break;
+                return SnapshotPoll::Pending;
             }
             let Ok((guard, wait_res)) = self.condvar.wait_timeout(snap, remaining) else {
-                return None;
+                return SnapshotPoll::Pending;
             };
             snap = guard;
             if wait_res.timed_out() {
-                break;
+                let target = self.latest_gen.load(Ordering::Acquire);
+                if snap.completed_gen >= target {
+                    return SnapshotPoll::Ready(snap.item.clone());
+                }
+                return SnapshotPoll::Pending;
             }
         }
-        snap.item.clone()
     }
 }
 
@@ -236,8 +258,6 @@ impl WaylandClipboard {
             return ConnectOutcome::Unavailable;
         }
 
-        let initial_gen = shared.latest_gen.load(Ordering::Acquire);
-
         let Ok((wake_read_fd, wake_write_fd)) = create_pipe(true) else {
             shared.alive.store(false, Ordering::Release);
             return ConnectOutcome::Unavailable;
@@ -254,7 +274,7 @@ impl WaylandClipboard {
             return ConnectOutcome::Unavailable;
         }
 
-        let _ = shared.wait_until_gen(initial_gen, INITIAL_WAIT_TIMEOUT);
+        let _ = shared.wait_until_settled(INITIAL_WAIT_TIMEOUT);
 
         ConnectOutcome::Connected(Self {
             shared,
@@ -267,9 +287,16 @@ impl WaylandClipboard {
         self.shared.alive.load(Ordering::Acquire)
     }
 
-    pub(crate) fn snapshot(&self) -> Option<CachedItem> {
-        let target = self.shared.latest_gen.load(Ordering::Acquire);
-        self.shared.wait_until_gen(target, SNAPSHOT_WAIT_TIMEOUT)
+    pub(crate) fn poll_snapshot(&self) -> SnapshotPoll {
+        self.shared.wait_until_settled(SNAPSHOT_WAIT_TIMEOUT)
+    }
+
+    #[cfg(test)]
+    fn snapshot(&self) -> Option<CachedItem> {
+        match self.poll_snapshot() {
+            SnapshotPoll::Ready(item) => item,
+            SnapshotPoll::Pending => None,
+        }
     }
 
     pub(crate) fn write_text(&self, text: &str) -> anyhow::Result<()> {
@@ -1016,8 +1043,19 @@ mod tests {
         None,
     }
 
+    #[derive(Clone)]
+    enum InitialSelection {
+        None,
+        Null,
+        SlowOffer {
+            payloads: Vec<(String, Vec<u8>)>,
+            delay: Duration,
+        },
+    }
+
     struct ServerState {
         proto: Proto,
+        initial_selection: InitialSelection,
         device_id: Option<ServerObjectId>,
         client_id: Option<ClientId>,
         client_offered_mimes: Vec<String>,
@@ -1095,10 +1133,60 @@ mod tests {
                 0 => Some(Arc::new(SourceObj)),
                 // get_data_device
                 1 => {
-                    data.client_id = Some(client_id);
+                    data.client_id = Some(client_id.clone());
                     if let Some(Argument::NewId(dev_id)) = msg.args.first() {
                         data.device_id = Some(dev_id.clone());
-                        let _ = handle;
+                        match data.initial_selection.clone() {
+                            InitialSelection::None => {}
+                            InitialSelection::Null => {
+                                handle
+                                    .send_event(Message {
+                                        sender_id: dev_id.clone(),
+                                        opcode: 1, // selection(NULL)
+                                        args: smallvec![Argument::Object(ServerObjectId::null())],
+                                    })
+                                    .unwrap();
+                            }
+                            InitialSelection::SlowOffer { payloads, delay } => {
+                                let offer_iface = match data.proto {
+                                    Proto::Ext => ExtDataControlOfferV1::interface(),
+                                    Proto::Wlr => ZwlrDataControlOfferV1::interface(),
+                                    Proto::None => unreachable!(),
+                                };
+                                let offer_obj = Arc::new(OfferObj {
+                                    payloads: payloads.clone(),
+                                    delay,
+                                });
+                                let oid = handle
+                                    .create_object(client_id, offer_iface, 1, offer_obj)
+                                    .unwrap();
+                                handle
+                                    .send_event(Message {
+                                        sender_id: dev_id.clone(),
+                                        opcode: 0, // data_offer
+                                        args: smallvec![Argument::NewId(oid.clone())],
+                                    })
+                                    .unwrap();
+                                for (mime, _) in &payloads {
+                                    handle
+                                        .send_event(Message {
+                                            sender_id: oid.clone(),
+                                            opcode: 0, // offer
+                                            args: smallvec![Argument::Str(Some(Box::new(
+                                                std::ffi::CString::new(mime.as_str()).unwrap()
+                                            )))],
+                                        })
+                                        .unwrap();
+                                }
+                                handle
+                                    .send_event(Message {
+                                        sender_id: dev_id.clone(),
+                                        opcode: 1, // selection
+                                        args: smallvec![Argument::Object(oid)],
+                                    })
+                                    .unwrap();
+                            }
+                        }
                     }
                     Some(Arc::new(DeviceObj))
                 }
@@ -1194,6 +1282,7 @@ mod tests {
 
     struct OfferObj {
         payloads: Vec<(String, Vec<u8>)>,
+        delay: Duration,
     }
     impl ServerObjectData<ServerState> for OfferObj {
         fn request(
@@ -1215,8 +1304,12 @@ mod tests {
                         .find(|(m, _)| m == &mime_s)
                         .map(|(_, b)| b.clone())
                         .unwrap_or_default();
+                    let delay = self.delay;
                     let mut file = std::fs::File::from(fd.try_clone().unwrap());
                     let _ = std::thread::spawn(move || {
+                        if !delay.is_zero() {
+                            std::thread::sleep(delay);
+                        }
                         let _ = file.write_all(&bytes);
                     });
                 }
@@ -1240,6 +1333,13 @@ mod tests {
     }
 
     fn spawn_mock_server(proto: Proto) -> (Connection, mpsc::Sender<ServerCmd>, std::thread::JoinHandle<()>) {
+        spawn_mock_server_with_init(proto, InitialSelection::None)
+    }
+
+    fn spawn_mock_server_with_init(
+        proto: Proto,
+        initial_selection: InitialSelection,
+    ) -> (Connection, mpsc::Sender<ServerCmd>, std::thread::JoinHandle<()>) {
         let (client_stream, server_stream) = UnixStream::pair().unwrap();
         let conn = Connection::from_socket(client_stream).unwrap();
         let (cmd_tx, cmd_rx) = mpsc::channel::<ServerCmd>();
@@ -1269,6 +1369,7 @@ mod tests {
 
             let mut state = ServerState {
                 proto,
+                initial_selection,
                 device_id: None,
                 client_id: None,
                 client_offered_mimes: Vec::new(),
@@ -1293,6 +1394,7 @@ mod tests {
                                 };
                                 let offer_obj = Arc::new(OfferObj {
                                     payloads: payloads.clone(),
+                                    delay: Duration::ZERO,
                                 });
                                 let oid = handle
                                     .create_object(cid, offer_iface, 1, offer_obj)
@@ -1463,6 +1565,77 @@ mod tests {
             WaylandClipboard::from_connection(conn),
             ConnectOutcome::Unsupported
         ));
+        let _ = srv.send(ServerCmd::Stop);
+        let _ = th.join();
+    }
+
+    #[test]
+    fn slow_initial_owner_stays_pending_until_resolved() {
+        let (conn, srv, th) = spawn_mock_server_with_init(
+            Proto::Ext,
+            InitialSelection::SlowOffer {
+                payloads: vec![(
+                    "text/plain;charset=utf-8".into(),
+                    b"preexisting secret".to_vec(),
+                )],
+                delay: Duration::from_millis(320),
+            },
+        );
+        let wl = match WaylandClipboard::from_connection(conn) {
+            ConnectOutcome::Connected(wl) => wl,
+            _ => panic!("expected Connected for ext-data-control"),
+        };
+
+        assert!(
+            matches!(wl.poll_snapshot(), SnapshotPoll::Pending),
+            "slow initial selection must remain Pending until reader completes"
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let resolved = loop {
+            match wl.poll_snapshot() {
+                SnapshotPoll::Ready(item) => break item,
+                SnapshotPoll::Pending => {
+                    assert!(
+                        Instant::now() < deadline,
+                        "timed out waiting for slow initial selection to resolve"
+                    );
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        };
+        let item = resolved.expect("expected preexisting selection item");
+        assert!(matches!(&item.content, CachedContent::Text(t) if t == "preexisting secret"));
+
+        drop(wl);
+        let _ = srv.send(ServerCmd::Stop);
+        let _ = th.join();
+    }
+
+    #[test]
+    fn empty_initial_null_selection_resolves_immediately() {
+        let (conn, srv, th) = spawn_mock_server_with_init(Proto::Ext, InitialSelection::Null);
+        let wl = match WaylandClipboard::from_connection(conn) {
+            ConnectOutcome::Connected(wl) => wl,
+            _ => panic!("expected Connected for ext-data-control"),
+        };
+
+        assert!(
+            matches!(wl.poll_snapshot(), SnapshotPoll::Ready(None)),
+            "empty initial null selection must resolve immediately as Ready(None)"
+        );
+
+        srv.send(ServerCmd::PushOffer(vec![(
+            "text/plain;charset=utf-8".into(),
+            b"first real copy".to_vec(),
+        )]))
+        .unwrap();
+        let item = wait_for_snapshot(&wl, |i| {
+            matches!(&i.content, CachedContent::Text(t) if t == "first real copy")
+        });
+        assert_eq!(item.digest, crate::clipboard::hash_bytes(1, b"first real copy"));
+
+        drop(wl);
         let _ = srv.send(ServerCmd::Stop);
         let _ = th.join();
     }

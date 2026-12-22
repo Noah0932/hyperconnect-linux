@@ -423,6 +423,46 @@ fn networking_probe(
     encrypted_payload(key, &plaintext)
 }
 
+fn clear_clipboard_offer_and_channel(
+    clipboard_offer: &mut Option<std::sync::Arc<crate::clipboard_files::Offer>>,
+    port_probe: &mut Option<crate::file_channel::FileReceiver>,
+    file_connection: &mut Option<(u8, u32)>,
+    file_port_binding: &mut Option<crate::file_channel::PortBinding>,
+    file_service: &mut Option<&'static str>,
+) {
+    *clipboard_offer = None;
+    if file_service.is_some_and(crate::file_channel::clipboard_service) {
+        *port_probe = None;
+        *file_connection = None;
+        *file_port_binding = None;
+        *file_service = None;
+    }
+}
+
+fn enforce_clipboard_enabled(
+    enabled: bool,
+    was_clipboard_enabled: &mut bool,
+    last_text: &mut Option<String>,
+    clipboard_offer: &mut Option<std::sync::Arc<crate::clipboard_files::Offer>>,
+    port_probe: &mut Option<crate::file_channel::FileReceiver>,
+    file_connection: &mut Option<(u8, u32)>,
+    file_port_binding: &mut Option<crate::file_channel::PortBinding>,
+    file_service: &mut Option<&'static str>,
+) -> bool {
+    if !enabled {
+        *was_clipboard_enabled = false;
+        *last_text = None;
+        clear_clipboard_offer_and_channel(
+            clipboard_offer,
+            port_probe,
+            file_connection,
+            file_port_binding,
+            file_service,
+        );
+    }
+    enabled
+}
+
 pub fn sync_target(
     cfg: &SessionConfig,
     target: SocketAddr,
@@ -540,6 +580,16 @@ pub fn sync_target(
                 outgoing = Some(sender);
             }
         }
+        let _ = enforce_clipboard_enabled(
+            crate::clipboard::is_enabled(),
+            &mut was_clipboard_enabled,
+            &mut last_text,
+            &mut clipboard_offer,
+            &mut port_probe,
+            &mut file_connection,
+            &mut file_port_binding,
+            &mut file_service,
+        );
         if let Some(probe) = port_probe.as_mut() {
             let result = probe.poll();
             if let Some(files) = probe.take_sent() {
@@ -595,26 +645,43 @@ pub fn sync_target(
 
         if network_ready && active_key.is_some() && clipboard_scan.elapsed() >= Duration::from_millis(350) {
             clipboard_scan = Instant::now();
-            let clip_enabled = crate::clipboard::is_enabled();
-            if !clip_enabled {
-                was_clipboard_enabled = false;
-                clipboard_offer = None;
-            } else {
+            if enforce_clipboard_enabled(
+                crate::clipboard::is_enabled(),
+                &mut was_clipboard_enabled,
+                &mut last_text,
+                &mut clipboard_offer,
+                &mut port_probe,
+                &mut file_connection,
+                &mut file_port_binding,
+                &mut file_service,
+            ) {
                 if !was_clipboard_enabled {
                     was_clipboard_enabled = true;
                     initial_clipboard = true;
                 }
-                let snapshot = crate::clipboard::read_update(clipboard_count, initial_clipboard);
-                initial_clipboard = false;
+                let snapshot = match crate::clipboard::read_update(clipboard_count, initial_clipboard) {
+                    crate::clipboard::ReadPoll::Pending => None,
+                    crate::clipboard::ReadPoll::Unchanged(count) => {
+                        if initial_clipboard {
+                            clipboard_count = count;
+                            initial_clipboard = false;
+                        }
+                        None
+                    }
+                    crate::clipboard::ReadPoll::Updated(count, content) => {
+                        initial_clipboard = false;
+                        Some((count, content))
+                    }
+                };
                 if let Some((count, content)) = snapshot {
                     clipboard_count = count;
-                    clipboard_offer = None;
-                    if file_service.is_some_and(crate::file_channel::clipboard_service) {
-                        port_probe = None;
-                        file_connection = None;
-                        file_port_binding = None;
-                        file_service = None;
-                    }
+                    clear_clipboard_offer_and_channel(
+                        &mut clipboard_offer,
+                        &mut port_probe,
+                        &mut file_connection,
+                        &mut file_port_binding,
+                        &mut file_service,
+                    );
                     let text = match content {
                         crate::clipboard::Content::Text(text) => Some(text),
                         content @ (crate::clipboard::Content::Files(_)
@@ -690,6 +757,16 @@ pub fn sync_target(
             }
             None => continue,
         };
+        let _ = enforce_clipboard_enabled(
+            crate::clipboard::is_enabled(),
+            &mut was_clipboard_enabled,
+            &mut last_text,
+            &mut clipboard_offer,
+            &mut port_probe,
+            &mut file_connection,
+            &mut file_port_binding,
+            &mut file_service,
+        );
         if reply.len() < 4 {
             continue;
         }
@@ -791,7 +868,7 @@ pub fn sync_target(
                         continue;
                     }
                     if crate::file_channel::clipboard_service(incoming.service)
-                        && clipboard_offer.is_none()
+                        && (!crate::clipboard::is_enabled() || clipboard_offer.is_none())
                     {
                         continue;
                     }
@@ -857,6 +934,9 @@ pub fn sync_target(
                     .decrypt(Nonce::from_slice(&encrypted[..12]), &encrypted[12..])
                     .map_err(|_| anyhow::anyhow!("Logical frame auth failed"))?;
                 if number(logical, 2).unwrap_or(0) == 2 {
+                    if file_connection.is_none() && outgoing.is_none() {
+                        continue;
+                    }
                     anyhow::ensure!(
                         file_connection
                             == Some((
@@ -987,13 +1067,13 @@ pub fn sync_target(
                     if let Some(ev) = crate::message_center::clipboard_event(&plaintext) {
                         if let crate::message_center::ClipboardEvent::Text(text) = ev {
                             if crate::clipboard::is_enabled() && last_text.as_deref() != Some(text) {
-                                clipboard_offer = None;
-                                if file_service.is_some_and(crate::file_channel::clipboard_service) {
-                                    port_probe = None;
-                                    file_connection = None;
-                                    file_port_binding = None;
-                                    file_service = None;
-                                }
+                                clear_clipboard_offer_and_channel(
+                                    &mut clipboard_offer,
+                                    &mut port_probe,
+                                    &mut file_connection,
+                                    &mut file_port_binding,
+                                    &mut file_service,
+                                );
                                 if let Ok(seq) = crate::clipboard::write(text) {
                                     clipboard_count = seq;
                                     last_text = Some(text.to_owned());
@@ -1013,4 +1093,116 @@ pub fn sync_target(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::Arc;
+
+    fn sample_port_binding() -> crate::file_channel::PortBinding {
+        let mut config = integer(1, 1);
+        config.extend(message(4, &[7u8; 32]));
+        config.extend(message(5, &[9u8; 32]));
+        let mut user = integer(1, 1);
+        user.extend(message(10, &config));
+        crate::file_channel::PortBinding::from_user_info(&user).unwrap()
+    }
+
+    fn sample_image_offer() -> Arc<crate::clipboard_files::Offer> {
+        Arc::new(
+            crate::clipboard_files::Offer::from_content(
+                crate::clipboard::Content::Image(crate::clipboard::Image {
+                    name: "Clipboard.png",
+                    bytes: vec![137, 80, 78, 71, 13, 10, 26, 10],
+                }),
+                1,
+            )
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    fn disabling_clipboard_drops_active_clipboard_receiver_and_offer_ref() {
+        let offer = sample_image_offer();
+        let weak = Arc::downgrade(&offer);
+        let mut probe = crate::file_channel::FileReceiver::open(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            [7u8; 32],
+            std::env::temp_dir(),
+        )
+        .unwrap();
+        probe.serve_clipboard(offer.clone());
+
+        let mut was_clipboard_enabled = true;
+        let mut last_text = Some("abc".to_owned());
+        let mut clipboard_offer = Some(offer);
+        let mut port_probe = Some(probe);
+        let mut file_connection = Some((3, 99));
+        let mut file_port_binding = Some(sample_port_binding());
+        let mut file_service = Some("com.xiaomi.hyperConnect:universalClipboard");
+
+        assert_eq!(weak.strong_count(), 2);
+
+        let enabled = enforce_clipboard_enabled(
+            false,
+            &mut was_clipboard_enabled,
+            &mut last_text,
+            &mut clipboard_offer,
+            &mut port_probe,
+            &mut file_connection,
+            &mut file_port_binding,
+            &mut file_service,
+        );
+
+        assert!(!enabled);
+        assert!(!was_clipboard_enabled);
+        assert!(last_text.is_none());
+        assert!(clipboard_offer.is_none());
+        assert!(port_probe.is_none());
+        assert!(file_connection.is_none());
+        assert!(file_port_binding.is_none());
+        assert!(file_service.is_none());
+        assert_eq!(weak.strong_count(), 0);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn disabling_clipboard_preserves_active_mishare_file_receiver() {
+        let offer = sample_image_offer();
+        let probe = crate::file_channel::FileReceiver::open(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            [7u8; 32],
+            std::env::temp_dir(),
+        )
+        .unwrap();
+
+        let mut was_clipboard_enabled = true;
+        let mut last_text = Some("abc".to_owned());
+        let mut clipboard_offer = Some(offer);
+        let mut port_probe = Some(probe);
+        let mut file_connection = Some((4, 101));
+        let mut file_port_binding = Some(sample_port_binding());
+        let mut file_service = Some(crate::file_channel::SHARE_SERVICE);
+
+        let _ = enforce_clipboard_enabled(
+            false,
+            &mut was_clipboard_enabled,
+            &mut last_text,
+            &mut clipboard_offer,
+            &mut port_probe,
+            &mut file_connection,
+            &mut file_port_binding,
+            &mut file_service,
+        );
+
+        assert!(clipboard_offer.is_none());
+        assert!(port_probe.is_some());
+        assert_eq!(file_connection, Some((4, 101)));
+        assert!(file_port_binding.is_some());
+        assert_eq!(file_service, Some(crate::file_channel::SHARE_SERVICE));
+    }
 }
