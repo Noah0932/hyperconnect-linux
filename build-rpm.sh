@@ -98,6 +98,7 @@ cp -a "${APP_SRC}/." %{buildroot}/opt/hyperconnect-ai/
 
 cat > %{buildroot}/opt/hyperconnect-ai/hyperconnect-ai <<'WRAPPER'
 #!/usr/bin/env bash
+export CHROME_DESKTOP="\${CHROME_DESKTOP:-hyperconnect-ai.desktop}"
 export ELECTRON_OZONE_PLATFORM_HINT="\${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
 if [[ -z "\${MICLAW_INTERCONNECT_HOST:-}" && -x /opt/hyperconnect-ai/resources/native-interconnect/linux/mi-continuity-linux ]]; then
   export MICLAW_INTERCONNECT_HOST="/opt/hyperconnect-ai/resources/native-interconnect/linux/mi-continuity-linux"

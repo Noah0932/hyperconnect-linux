@@ -350,6 +350,7 @@ Linux 端未搭载 Windows 闭源免 ADB 私有投屏驱动，妙享桌面与应
   - 使用 Linux 无边框 DOM 标题栏与窗口缩放控件替代 Chromium `titleBarOverlay` 覆盖层，消除设置弹窗与右侧助手栏 `[+]` 按钮右上角白块遮挡，并加宽小米互传设备球标题栏避免长设备名截断；
   - 将小米互传通知弹窗切换为高对比卡片样式，动作按钮文案适配 Linux（`打开` / `存储位置查看`）；
   - 将运行时内置 `sharp` 从 `0.33.5`（`libvips@1.0.4`）升级至 **`0.34.5`**（`@img/sharp-libvips-*@1.2.4`），彻底解决 Linux 互传发送图片/视频生成缩略图时触发 `VImage8.h` 断言 `SIGABRT` 闪退的问题；
+  - 修复 Linux（含 Linux Mint Cinnamon X11 下托盘右键弹出空白黑条/无法点击、KDE Plasma Wayland / Deepin DDE X11 下托盘点击无响应等桌面）系统托盘问题：为 `StatusNotifierItem` 正确绑定 `tray.setContextMenu()`（通过 `DBusMenu` 暴露菜单），将左键点击改为切换主窗口显示/隐藏（替代在 Linux 上无效的 `popUpContextMenu()`），清理 Windows 专属 `\u2007` 菜单填充字符与首尾多余分隔线并将设备名标题设为不可点击项，避免重复触发 `LayoutUpdated` 与 `SetToolTip` 竞态，优化 Wayland 窗口唤醒与隐藏窗口下的文件选择对话框父窗口行为，并导出 `CHROME_DESKTOP` / `app.setDesktopName("hyperconnect-ai.desktop")` 以正确关联桌面入口；
   - 使用系统 `libsecret`（`keytar`）与系统 `python3` / `git` / `ripgrep`。
 
 ---

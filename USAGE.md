@@ -312,7 +312,11 @@ Linux 端通过开源 `adb` + `scrcpy` 驱动手机投屏与键鼠控制，需�
 - 检查两端是否处于同一网段（例如电脑连着校园网有线而手机在另一个子网 Wi-Fi，或电脑开启了全局 VPN / 代理 TUN 虚拟网卡）；
 - 如果路由器开启了 **AP 隔离 / 禁用了 mDNS 多播**，请点击 **「扫码添加」**，在第一栏手动输入手机当前局域网 IP 进行定向探测。
 
-### 4. 如何查看运行日志或清理缓存？
+### 4. Linux Mint Cinnamon 托盘右键空白黑条，或 KDE Plasma Wayland 等桌面托盘点击无响应？
+- Linux 版系统托盘基于 D-Bus `StatusNotifierItem` / `DBusMenu` 协议实现，与 `--ozone-platform=x11` 无关；请升级至已包含托盘修复的安装包并完全重启应用。
+- 修复后已绑定原生 `DBusMenu`（并移除 Windows 专属 `\u2007` 空白填充与首尾多余分隔线、禁用设备名分组标题的点击行为），支持**左键点击**托盘图标切换主窗口显示/隐藏，**右键点击**打开原生系统托盘菜单（显示主窗口 / 新建对话 / 在线手机「妙享桌面」 / 发送文件 / 设置 / 退出）。
+
+### 5. 如何查看运行日志或清理缓存？
 - **应用日志**：`~/.config/HyperConnect/logs/`（含 `main.log`、`renderer.log`、`interconnect-devices.log`、`interconnect-transfer.log`）
 - **守护进程证书与配置**：`~/.local/share/hyperconnect-continuity/`（含 `device.json`、`last-endpoints.json`、`mitalk-id.txt`、`wireless-mirror-profile.txt`）
 - **默认接收文件目录**：`~/Downloads/HyperConnect`

@@ -19,6 +19,7 @@ cat > "$DESKTOP_DIR/hyperconnect-ai.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=小米互联服务 (HyperConnect AI)
+Name[zh_CN]=小米互联服务
 GenericName=HyperConnect AI
 Comment=Xiaomi HyperConnect & Super XiaoAi AI Assistant (Linux Port)
 Exec="$DIR/launch.sh" %U
