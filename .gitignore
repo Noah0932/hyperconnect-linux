@@ -10,3 +10,5 @@ continuity-runtime-linux/target/
 *.AppImage
 .DS_Store
 *.log
+__pycache__/
+*.pyc

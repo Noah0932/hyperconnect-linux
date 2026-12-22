@@ -95,12 +95,14 @@ mkdir -p "$APPDIR/usr/lib/hyperconnect-ai" \
          "$APPDIR/usr/share/icons/hicolor/256x256/apps"
 
 cp -a "$APP_SRC/." "$APPDIR/usr/lib/hyperconnect-ai/"
+python3 "$DIR/tools/patch-linux-tray.py" "$APPDIR/usr/lib/hyperconnect-ai/resources/app.asar"
 
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$HERE/usr/lib/hyperconnect-ai"
+export CHROME_DESKTOP="${CHROME_DESKTOP:-hyperconnect-ai.desktop}"
 export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
 if [[ -z "${MICLAW_INTERCONNECT_HOST:-}" && -x "$APP_DIR/resources/native-interconnect/linux/mi-continuity-linux" ]]; then
   export MICLAW_INTERCONNECT_HOST="$APP_DIR/resources/native-interconnect/linux/mi-continuity-linux"

@@ -62,6 +62,7 @@ trap 'rm -rf "$STAGE"' EXIT
 echo "[1/2] Staging portable tarball (${TAR_ARCH})..."
 mkdir -p "$STAGE/$BUNDLE_DIR"
 cp -a "$APP_SRC" "$STAGE/$BUNDLE_DIR/HyperConnect_AI"
+python3 "$DIR/tools/patch-linux-tray.py" "$STAGE/$BUNDLE_DIR/HyperConnect_AI/resources/app.asar"
 cp -f "$DIR/launch.sh" "$DIR/install-desktop.sh" "$STAGE/$BUNDLE_DIR/"
 for doc in README.md USAGE.md LICENSE; do
   if [[ -f "$DIR/$doc" ]]; then

@@ -15,6 +15,7 @@ if [[ ! -x "$APP_BIN" ]]; then
   exit 1
 fi
 
+export CHROME_DESKTOP="${CHROME_DESKTOP:-hyperconnect-ai.desktop}"
 export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
 if [[ -z "${MICLAW_INTERCONNECT_HOST:-}" && -x "$APP_DIR/resources/native-interconnect/linux/mi-continuity-linux" ]]; then
   export MICLAW_INTERCONNECT_HOST="$APP_DIR/resources/native-interconnect/linux/mi-continuity-linux"
