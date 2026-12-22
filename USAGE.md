@@ -77,8 +77,8 @@
   ```
 - **通用便携压缩包 (`.tar.gz`)**：
   ```bash
-  tar -xzf hyperconnect-ai-2.0.5.610-linux-x64.tar.gz         # ARM64 为 *-linux-arm64.tar.gz
-  cd hyperconnect-ai-2.0.5.610-linux-x64
+  tar -xzf hyperconnect-ai-2.0.5.610-2-linux-x64.tar.gz       # ARM64 为 *-linux-arm64.tar.gz
+  cd hyperconnect-ai-2.0.5.610-2-linux-x64
   ./launch.sh
   ```
 

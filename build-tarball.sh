@@ -2,7 +2,8 @@
 set -euo pipefail
 
 DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-PKG_VER="2.0.5.610"
+# Include the Linux rebuild number so previous release assets stay immutable.
+PKG_VER="2.0.5.610-2"
 RAW_ARCH="${TARGET_ARCH:-$(uname -m)}"
 
 while [[ $# -gt 0 ]]; do
@@ -71,6 +72,9 @@ done
 chmod +x "$STAGE/$BUNDLE_DIR/launch.sh" "$STAGE/$BUNDLE_DIR/install-desktop.sh"
 
 echo "[2/2] Compressing ${TAR_NAME}..."
-tar -C "$STAGE" -czf "$DIR/$TAR_NAME" "$BUNDLE_DIR"
+# Keep the AUR source checksum stable when the same inputs are repacked.
+tar --sort=name --mtime="@${SOURCE_DATE_EPOCH:-0}" --mode='u+rwX,go+rX,go-w' \
+    --owner=0 --group=0 --numeric-owner \
+    -C "$STAGE" -cf - "$BUNDLE_DIR" | gzip -n > "$DIR/$TAR_NAME"
 
 ls -lh "$DIR/$TAR_NAME"

@@ -218,7 +218,7 @@
   ```bash
   sudo pacman -Sy hyperconnect-ai
   ```
-  > 注：`packaging/aur-bin/` 中也提供了 `hyperconnect-ai-bin` 的 `PKGBUILD` 与 `.SRCINFO`（本地可执行 `cd packaging/aur-bin && makepkg -si` 安装）。
+  > 也可执行 `cd packaging/aur-bin && makepkg -si` 安装 `hyperconnect-ai-bin`。`2.0.5.610-2` 使用包含托盘修复的新版便携包。本地验证时，将对应架构的新版 `.tar.gz` 放在 `PKGBUILD` 同一目录即可。
 - **Homebrew（Linuxbrew）**：
   ```bash
   brew tap Noah0932/tap
@@ -254,8 +254,8 @@
   ```
 - **通用便携压缩包 (`.tar.gz`)**：
   ```bash
-  tar -xzf hyperconnect-ai-2.0.5.610-linux-x64.tar.gz         # ARM64 为 *-linux-arm64.tar.gz
-  cd hyperconnect-ai-2.0.5.610-linux-x64
+  tar -xzf hyperconnect-ai-2.0.5.610-2-linux-x64.tar.gz       # ARM64 为 *-linux-arm64.tar.gz
+  cd hyperconnect-ai-2.0.5.610-2-linux-x64
   ./launch.sh          # 可选：./install-desktop.sh 创建桌面图标
   ```
 

@@ -1,7 +1,7 @@
 pkgbase = hyperconnect-ai-bin
 	pkgdesc = Xiaomi HyperConnect AI (小米互联服务) Linux port with native Continuity runtime
 	pkgver = 2.0.5.610
-	pkgrel = 1
+	pkgrel = 2
 	url = https://github.com/Noah0932/hyperconnect-linux
 	arch = x86_64
 	arch = aarch64
@@ -27,9 +27,9 @@ pkgbase = hyperconnect-ai-bin
 	conflicts = hyperconnect-ai
 	options = !strip
 	options = !debug
-	source_x86_64 = hyperconnect-ai-2.0.5.610-linux-x64.tar.gz::https://github.com/Noah0932/hyperconnect-linux/releases/download/v2.0.5.610/hyperconnect-ai-2.0.5.610-linux-x64.tar.gz
-	sha256sums_x86_64 = 2b9912b03e7e194859c339e2d88f792e9294f38e6e77003f6c9c26516d08ee46
-	source_aarch64 = hyperconnect-ai-2.0.5.610-linux-arm64.tar.gz::https://github.com/Noah0932/hyperconnect-linux/releases/download/v2.0.5.610/hyperconnect-ai-2.0.5.610-linux-arm64.tar.gz
-	sha256sums_aarch64 = 6337b66147436ef7129f8df0c7fd015b4dbd7cdc5439c2efe77bab4152d7c536
+	source_x86_64 = https://github.com/Noah0932/hyperconnect-linux/releases/download/v2.0.5.610/hyperconnect-ai-2.0.5.610-2-linux-x64.tar.gz
+	sha256sums_x86_64 = dea266aedb350909f22129b54d570ec50e92ef77d4de828c68c6c83fda2ebc83
+	source_aarch64 = https://github.com/Noah0932/hyperconnect-linux/releases/download/v2.0.5.610/hyperconnect-ai-2.0.5.610-2-linux-arm64.tar.gz
+	sha256sums_aarch64 = 04a8fd4d13c0e9b86b8ec354ba014601024d18c9defaeb0969e39537c02b8cee
 
 pkgname = hyperconnect-ai-bin
