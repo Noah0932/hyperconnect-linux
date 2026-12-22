@@ -164,7 +164,7 @@
 ├── build-appimage.sh                         # 打包生成跨发行版单文件 .AppImage（支持 x86_64/aarch64）
 ├── build-tarball.sh                          # 打包生成通用便携 .tar.gz 压缩包（支持 x64/arm64）
 ├── prepare-arm64.sh                          # 交叉编译 ARM64 守护进程并组装 HyperConnect_AI-arm64/
-├── patch-app-tray.sh                         # 给预构建 Electron 客户端 app.asar 打 Linux 托盘菜单补丁
+├── tools/patch-linux-tray.py                 # 给预构建 Electron 客户端 app.asar 打 Linux 托盘菜单补丁
 ├── build-all.sh                              # 一键构建全部格式（支持 --arch amd64|arm64|all）
 ├── packaging/arch/PKGBUILD                   # Arch Linux / Manjaro PKGBUILD 构建描述（x86_64 / aarch64）
 ├── packaging/aur-bin/                        # AUR hyperconnect-ai-bin 的 PKGBUILD 与 .SRCINFO
@@ -274,7 +274,6 @@
 - Rust 工具链（`edition = "2024"`，需支持 edition 2024 的版本；本项目构建使用 Rust 1.95）
 - 系统库（以 Debian / Ubuntu / Deepin 为例）：`pkg-config`、`libx11-dev`、`libsecret-1-0`、`dpkg-deb` 等
 - 若需本地运行桌面端，请准备好已适配 Linux x64 运行时的 `HyperConnect_AI/` 目录（含 Electron 40.2.1、`better-sqlite3` / `keytar` / `sharp` 原生扩展以及 `resources/native-interconnect/linux/scrcpy/`）
-- 如果要用 `patch-app-tray.sh` 给预构建的 Electron 客户端打 Linux 托盘补丁，还需要 Node.js（`npx`）和 `python3`
 
 #### 2. 运行测试与编译
 
@@ -295,11 +294,6 @@ python3 tools/patch-linux-tray.py HyperConnect_AI/resources/app.asar
 ```bash
 cp continuity-runtime-linux/target/release/mi-continuity-linux \
    HyperConnect_AI/resources/native-interconnect/linux/mi-continuity-linux
-
-# 如果预构建客户端的 app.asar 尚未包含 Linux 托盘右键菜单修复，先关闭客户端并执行：
-./patch-app-tray.sh HyperConnect_AI
-# 该脚本只给 HyperConnect_AI 的预构建 app.asar 打补丁；从 Electron 客户端源码
-# 重新构建时，请在客户端源码中应用相同改动。ARM64 包先打补丁再执行 prepare-arm64.sh。
 
 # 方式 A：在当前目录直接运行
 ./launch.sh
