@@ -383,8 +383,13 @@ fn networking_probe(
     let did = URL_SAFE_NO_PAD.decode(&identity.did)?;
     let local_name = crate::networking::local_device_name();
     let mut device = message(1, local_name.as_bytes());
+    // These two TrustedDeviceInfoFrame fields drive the device label shown on
+    // Xiaomi phones (the share sheet uses market_name before the model/type
+    // fallback). Advertise Linux instead of the macOS stand-in label.
+    device.extend(message(20, crate::LYRA_DEVICE_LABEL.as_bytes()));
+    device.extend(message(24, crate::LYRA_DEVICE_LABEL.as_bytes()));
     device.extend(message(37, local_name.as_bytes()));
-    device.extend(integer(2, 14));
+    device.extend(integer(2, crate::LYRA_DEVICE_TYPE));
     let device_id: String = did.iter().map(|b| format!("{b:02X}")).collect();
     let account_id: String = Sha256::digest(cfg.session.user_id.as_bytes())
         .iter()

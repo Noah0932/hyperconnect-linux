@@ -348,9 +348,24 @@ fn enroll_account_background(state: Arc<Mutex<RuntimeState>>) {
         let cached_ok = account::read_session(&session_path)
             .ok()
             .filter(|s| s.user_id == user_id);
-        let session = if let Some(s) = cached_ok.filter(|_| {
-            dir.join("lv2-cert.pem").exists() && dir.join("device-cert.pem").exists()
-        }) {
+        let session = if let Some(s) = cached_ok.filter(|_| dir.join("lv2-cert.pem").exists()) {
+            // Keep the enrolled certificate in sync with the advertised Lyra
+            // device type. The phone uses this type for its device icon.
+            if account::device_certificate_type(&dir)
+                != Some(mi_continuity_linux::LYRA_DEVICE_TYPE)
+            {
+                eprintln!(
+                    "[Continuity] re-enrolling Lyra device certificate as type {}",
+                    mi_continuity_linux::LYRA_DEVICE_TYPE
+                );
+                if let Err(err) = account::device_certificate(&s, &dir) {
+                    eprintln!("[Continuity] lyra/getCert re-enrollment failed: {err:#}");
+                    if let Ok(mut g) = state.lock() {
+                        g.certs_error = Some(format!("{err:#}"));
+                    }
+                    return;
+                }
+            }
             s
         } else {
             match account::login_with_passtoken(&user_id, c_user_id.as_deref(), &pass_token) {

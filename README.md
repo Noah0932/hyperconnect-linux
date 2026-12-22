@@ -33,7 +33,7 @@
 | **账号与设备证书** | 小米账号令牌 + `p256` / `x509-cert` | 自动生成设备密钥、`device.csr`、`miconnect` 与 LV2 设备证书 |
 | **局域网设备发现** | mDNS 多播 + 单播回退 | 自动过滤虚拟隧道网卡，拆分三条 `QDCOUNT=1` PTR 查询并支持历史端点与 IP 定向探测 |
 | **小米互传** | Lyra ECDH/ECDSA + KCP + AES-GCM | 兼容 `miLyraShareTransfer`，支持电脑与手机双向收发文件（默认保存至 `~/Downloads/HyperConnect`） |
-| **跨设备剪贴板** | `universalClipboard` + `arboard` / `x11rb` | 支持文本、RGBA 图片及 X11 文件管理器复制文件互通 |
+| **跨设备剪贴板** | `universalClipboard` + `arboard`（Wayland data-control / X11 回退）`/ x11rb` | 支持文本、RGBA 图片及文件管理器复制文件互通；Wayland 会话优先走原生 data-control，无需 XWayland 剪贴板桥 |
 | **妙享桌面与最近应用** | 内置 `adb` + `scrcpy` | 支持整屏镜像与单应用独立虚拟屏窗口（带透明背景 HyperOS 应用图标与顶部状态栏） |
 | **无线画质/流畅切换** | 应用内开关 + 守护进程持久化 | 支持「无线高清」（`2400px / 6M / H.265`）与「无线流畅」（`1600px / 3M / H.265`）一键切换；USB 有线自动满画质 |
 | **应用内配对弹窗** | 同主题模态框 + 加载过渡 | 无需 `zenity` 等外部依赖，支持无线 ADB 配对码配对、局域网扫描、指定 IP 探测与失败重连检测 |
@@ -155,7 +155,7 @@
 │       ├── transport.rs / wire.rs            # Lyra KCP 加密链路与二进制协议编解码
 │       ├── file_*.rs / share_*.rs            # miLyraShareTransfer 双向文件互传队列与传输引擎
 │       ├── message_center.rs                 # universalClipboard 与消息中心协议编解码
-│       ├── clipboard.rs / clipboard_files.rs # X11/Wayland 剪贴板监听与文件读取
+│       ├── clipboard.rs / clipboard_files.rs # 原生 Wayland data-control / X11 剪贴板监听与文件读取
 │       ├── scrcpy.rs                         # adb/scrcpy 调度、无线配对、导航按键与画质档案控制
 │       └── private.rs / http.rs / lib.rs     # 原子文件持久化与 HTTP 请求辅助
 ├── build-deb.sh                              # 打包生成 .deb（支持 --arch amd64|arm64）
@@ -164,6 +164,7 @@
 ├── build-appimage.sh                         # 打包生成跨发行版单文件 .AppImage（支持 x86_64/aarch64）
 ├── build-tarball.sh                          # 打包生成通用便携 .tar.gz 压缩包（支持 x64/arm64）
 ├── prepare-arm64.sh                          # 交叉编译 ARM64 守护进程并组装 HyperConnect_AI-arm64/
+├── patch-app-tray.sh                         # 给预构建 Electron 客户端 app.asar 打 Linux 托盘菜单补丁
 ├── build-all.sh                              # 一键构建全部格式（支持 --arch amd64|arm64|all）
 ├── packaging/arch/PKGBUILD                   # Arch Linux / Manjaro PKGBUILD 构建描述（x86_64 / aarch64）
 ├── packaging/aur-bin/                        # AUR hyperconnect-ai-bin 的 PKGBUILD 与 .SRCINFO
@@ -270,9 +271,10 @@
 
 #### 1. 环境准备
 
-- Rust 工具链（`edition = "2024"`）
+- Rust 工具链（`edition = "2024"`，需支持 edition 2024 的版本；本项目构建使用 Rust 1.95）
 - 系统库（以 Debian / Ubuntu / Deepin 为例）：`pkg-config`、`libx11-dev`、`libsecret-1-0`、`dpkg-deb` 等
 - 若需本地运行桌面端，请准备好已适配 Linux x64 运行时的 `HyperConnect_AI/` 目录（含 Electron 40.2.1、`better-sqlite3` / `keytar` / `sharp` 原生扩展以及 `resources/native-interconnect/linux/scrcpy/`）
+- 如果要用 `patch-app-tray.sh` 给预构建的 Electron 客户端打 Linux 托盘补丁，还需要 Node.js（`npx`）和 `python3`
 
 #### 2. 运行测试与编译
 
@@ -287,6 +289,11 @@ CARGO_HTTP_PROXY="" cargo build --release
 ```bash
 cp continuity-runtime-linux/target/release/mi-continuity-linux \
    HyperConnect_AI/resources/native-interconnect/linux/mi-continuity-linux
+
+# 如果预构建客户端的 app.asar 尚未包含 Linux 托盘右键菜单修复，先关闭客户端并执行：
+./patch-app-tray.sh HyperConnect_AI
+# 该脚本只给 HyperConnect_AI 的预构建 app.asar 打补丁；从 Electron 客户端源码
+# 重新构建时，请在客户端源码中应用相同改动。ARM64 包先打补丁再执行 prepare-arm64.sh。
 
 # 方式 A：在当前目录直接运行
 ./launch.sh
@@ -364,6 +371,7 @@ Linux 端未搭载 Windows 闭源免 ADB 私有投屏驱动，妙享桌面与应
 - **已知行为说明**：
   - **「扫码添加」相机扫描二维码**：官方相机扫码依赖云端互联专属鉴权，Linux 端请直接点击「扫码添加」使用应用内配对/IP 探测弹窗替代。
   - **跨设备通知与高阶流转（`assistantA2a` / `notif.forward`）**：已完成 `continuity.setMitalkId` 本地桥接与 `assistantA2a` 服务注册；面向高阶跨端 AI 任务流转的动态 topic 协商仍在完善中。
+  - **小米互传设备名称与图标**：手机分享页显示设备名 **「我的 Linux」**，该名称由 Lyra `TrustedDeviceInfoFrame` 的 `market_name` 字段提供。由于手机端没有 Linux 设备图标，图标仍跟随 macOS 兼容设备类型（Apple 笔记本图标）。若将设备类型改为 PC（4），图标会变为通用电脑，但手机分享页会显示「小米笔记本」而不是 Linux 名称；因此当前实现优先保留 Linux 名称。
 
 ---
 

@@ -1,4 +1,8 @@
-//! Linux X11/Wayland clipboard watcher & writer for `universalClipboard` (text, images, and copied files).
+//! Linux clipboard watcher & writer for `universalClipboard` (text, images, and copied files).
+//!
+//! When `WAYLAND_DISPLAY` is set, arboard uses the native Wayland data-control
+//! protocol instead of the X11/XWayland clipboard bridge. X11 sessions keep the
+//! existing arboard + x11rb file-list path.
 use sha2::{Digest, Sha256};
 use std::{
     path::PathBuf,
@@ -223,11 +227,19 @@ struct ClipboardState {
 
 static CLIPBOARD: OnceLock<Mutex<ClipboardState>> = OnceLock::new();
 
+fn use_wayland() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some()
+}
+
 fn state_lock() -> &'static Mutex<ClipboardState> {
     CLIPBOARD.get_or_init(|| {
         Mutex::new(ClipboardState {
             backend: arboard::Clipboard::new().ok(),
-            x11_files: X11FileReader::new(),
+            x11_files: if use_wayland() {
+                None
+            } else {
+                X11FileReader::new()
+            },
             change_seq: 0,
             last_digest: None,
         })
@@ -241,6 +253,28 @@ fn hash_bytes(kind: u8, bytes: &[u8]) -> [u8; 32] {
     h.finalize().into()
 }
 
+fn update_from_files(
+    guard: &mut ClipboardState,
+    paths: Vec<PathBuf>,
+    initial: bool,
+) -> Option<(u64, Content)> {
+    let joined = paths
+        .iter()
+        .filter_map(|p| p.to_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let digest = hash_bytes(3, joined.as_bytes());
+    if guard.last_digest == Some(digest) {
+        return None;
+    }
+    guard.last_digest = Some(digest);
+    if initial {
+        return None;
+    }
+    guard.change_seq = guard.change_seq.wrapping_add(1);
+    Some((guard.change_seq, Content::Files(paths)))
+}
+
 pub(crate) fn change_count() -> u64 {
     state_lock().lock().map(|g| g.change_seq).unwrap_or(0)
 }
@@ -248,28 +282,33 @@ pub(crate) fn change_count() -> u64 {
 /// Poll the desktop clipboard and return updated content when changed.
 pub(crate) fn read_update(last_count: u64, initial: bool) -> Option<(u64, Content)> {
     let mut guard = state_lock().lock().ok()?;
-
-    if let Some(paths) = guard.x11_files.as_ref().and_then(X11FileReader::read_copied_files) {
-        let joined = paths
-            .iter()
-            .filter_map(|p| p.to_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let digest = hash_bytes(3, joined.as_bytes());
-        if guard.last_digest == Some(digest) {
-            return None;
-        }
-        guard.last_digest = Some(digest);
-        if initial {
-            return None;
-        }
-        guard.change_seq = guard.change_seq.wrapping_add(1);
-        return Some((guard.change_seq, Content::Files(paths)));
-    }
-
     if guard.backend.is_none() {
         guard.backend = arboard::Clipboard::new().ok();
     }
+
+    if use_wayland() {
+        let files = guard
+            .backend
+            .as_mut()
+            .and_then(|cb| cb.get().file_list().ok())
+            .map(|paths| {
+                paths
+                    .into_iter()
+                    .filter(|path| path.is_file())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|paths| !paths.is_empty());
+        if let Some(paths) = files {
+            return update_from_files(&mut guard, paths, initial);
+        }
+    } else if let Some(paths) = guard
+        .x11_files
+        .as_ref()
+        .and_then(X11FileReader::read_copied_files)
+    {
+        return update_from_files(&mut guard, paths, initial);
+    }
+
     let cb = guard.backend.as_mut()?;
 
     if let Ok(text) = cb.get_text() {
