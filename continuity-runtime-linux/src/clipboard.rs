@@ -2,7 +2,10 @@
 use sha2::{Digest, Sha256};
 use std::{
     path::PathBuf,
-    sync::{Mutex, OnceLock},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -215,26 +218,74 @@ fn percent_decode(input: &str) -> Option<String> {
 }
 
 struct ClipboardState {
+    wayland: Option<crate::wayland_clipboard::WaylandClipboard>,
+    wayland_unsupported: bool,
     backend: Option<arboard::Clipboard>,
     x11_files: Option<X11FileReader>,
     change_seq: u64,
     last_digest: Option<[u8; 32]>,
 }
 
+static ENABLED: AtomicBool = AtomicBool::new(true);
 static CLIPBOARD: OnceLock<Mutex<ClipboardState>> = OnceLock::new();
+
+pub fn set_enabled(enabled: bool) {
+    ENABLED.store(enabled, Ordering::Release);
+}
+
+pub fn is_enabled() -> bool {
+    ENABLED.load(Ordering::Acquire)
+}
 
 fn state_lock() -> &'static Mutex<ClipboardState> {
     CLIPBOARD.get_or_init(|| {
         Mutex::new(ClipboardState {
-            backend: arboard::Clipboard::new().ok(),
-            x11_files: X11FileReader::new(),
+            wayland: None,
+            wayland_unsupported: false,
+            backend: None,
+            x11_files: None,
             change_seq: 0,
             last_digest: None,
         })
     })
 }
 
-fn hash_bytes(kind: u8, bytes: &[u8]) -> [u8; 32] {
+fn ensure_wayland(state: &mut ClipboardState) -> bool {
+    if state.wayland.as_ref().is_some_and(|w| !w.is_alive()) {
+        eprintln!("[Continuity] Wayland clipboard connection closed; reconnecting");
+        state.wayland = None;
+    }
+    if state.wayland.is_none() && !state.wayland_unsupported {
+        match crate::wayland_clipboard::WaylandClipboard::connect_env() {
+            crate::wayland_clipboard::ConnectOutcome::Connected(wl) => {
+                eprintln!("[Continuity] Using native Wayland data-control clipboard backend");
+                state.wayland = Some(wl);
+            }
+            crate::wayland_clipboard::ConnectOutcome::Unsupported => {
+                eprintln!(
+                    "[Continuity] Wayland data-control unavailable on this compositor; falling back to X11 clipboard"
+                );
+                state.wayland_unsupported = true;
+            }
+            crate::wayland_clipboard::ConnectOutcome::Unavailable => {}
+        }
+    }
+    state.wayland.is_some()
+}
+
+fn cached_to_content(content: crate::wayland_clipboard::CachedContent) -> Content {
+    match content {
+        crate::wayland_clipboard::CachedContent::Files(paths) => Content::Files(paths),
+        crate::wayland_clipboard::CachedContent::Text(text) => Content::Text(text),
+        crate::wayland_clipboard::CachedContent::Image { name, bytes } => Content::Image(Image {
+            name,
+            bytes: bytes.to_vec(),
+        }),
+        crate::wayland_clipboard::CachedContent::Unsupported => Content::Unsupported,
+    }
+}
+
+pub(crate) fn hash_bytes(kind: u8, bytes: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update([kind]);
     h.update(bytes);
@@ -247,8 +298,35 @@ pub(crate) fn change_count() -> u64 {
 
 /// Poll the desktop clipboard and return updated content when changed.
 pub(crate) fn read_update(last_count: u64, initial: bool) -> Option<(u64, Content)> {
+    if !is_enabled() {
+        return None;
+    }
     let mut guard = state_lock().lock().ok()?;
 
+    if ensure_wayland(&mut guard) {
+        let item = guard.wayland.as_ref().and_then(|w| w.snapshot())?;
+        if guard.last_digest == Some(item.digest) {
+            if guard.change_seq != last_count && !initial {
+                return Some((guard.change_seq, cached_to_content(item.content)));
+            }
+            return None;
+        }
+        guard.last_digest = Some(item.digest);
+        if initial {
+            return None;
+        }
+        if !matches!(
+            item.content,
+            crate::wayland_clipboard::CachedContent::Unsupported
+        ) {
+            guard.change_seq = guard.change_seq.wrapping_add(1);
+        }
+        return Some((guard.change_seq, cached_to_content(item.content)));
+    }
+
+    if guard.x11_files.is_none() {
+        guard.x11_files = X11FileReader::new();
+    }
     if let Some(paths) = guard.x11_files.as_ref().and_then(X11FileReader::read_copied_files) {
         let joined = paths
             .iter()
@@ -324,9 +402,32 @@ pub(crate) fn read_update(last_count: u64, initial: bool) -> Option<(u64, Conten
 
 /// Write UTF-8 text received from an authenticated phone into the Linux clipboard.
 pub(crate) fn write(text: &str) -> anyhow::Result<u64> {
+    if !is_enabled() {
+        return Ok(change_count());
+    }
     let mut guard = state_lock()
         .lock()
         .map_err(|_| anyhow::anyhow!("Clipboard mutex poisoned"))?;
+
+    if ensure_wayland(&mut guard) {
+        let res = guard
+            .wayland
+            .as_ref()
+            .expect("ensure_wayland returned true")
+            .write_text(text);
+        match res {
+            Ok(()) => {
+                guard.last_digest = Some(hash_bytes(1, text.as_bytes()));
+                guard.change_seq = guard.change_seq.wrapping_add(1);
+                return Ok(guard.change_seq);
+            }
+            Err(err) => {
+                eprintln!("[Continuity] Wayland clipboard write failed ({err:#}); falling back to X11");
+                guard.wayland = None;
+            }
+        }
+    }
+
     if guard.backend.is_none() {
         guard.backend = Some(arboard::Clipboard::new()?);
     }

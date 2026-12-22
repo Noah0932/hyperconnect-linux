@@ -242,6 +242,8 @@ Linux 端通过开源 `adb` + `scrcpy` 驱动手机投屏与键鼠控制，需�
 2. 手机端复制文字或图片后，可在电脑直接 `Ctrl + V` 粘贴；
 3. 电脑端复制文字、图片或从文件管理器复制文件后，可在手机端输入框或支持粘贴的应用中粘贴。
 
+> **Wayland 兼容性说明**：在支持 `ext-data-control-v1` 或 `wlr-data-control-unstable-v1` 协议的 Wayland 合成器（如 niri、Sway、Hyprland 等 wlroots 系桌面、KDE Plasma、COSMIC 等）上，守护进程会自动启用原生 Wayland 剪贴板后端，无需依赖 XWayland 剪贴板桥；在 X11 会话或未提供 `data-control` 协议的合成器（如旧版 GNOME）上，会自动回退到 X11 / XWayland 后端。
+
 ---
 
 ## 七、云服务、超级小爱与米家联动

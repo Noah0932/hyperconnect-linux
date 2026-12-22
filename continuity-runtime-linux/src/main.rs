@@ -96,6 +96,25 @@ fn save_wireless_profile(
     let _ = private::save(&wireless_profile_path(data_dir), profile.as_str().as_bytes());
 }
 
+fn clipboard_enabled_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("clipboard-enabled.txt")
+}
+
+fn load_clipboard_enabled(data_dir: &Path) -> bool {
+    std::fs::read_to_string(clipboard_enabled_path(data_dir))
+        .ok()
+        .map(|s| match s.trim().to_ascii_lowercase().as_str() {
+            "0" | "false" => false,
+            _ => true,
+        })
+        .unwrap_or(true)
+}
+
+fn save_clipboard_enabled(data_dir: &Path, enabled: bool) {
+    let val = if enabled { "true" } else { "false" };
+    let _ = private::save(&clipboard_enabled_path(data_dir), val.as_bytes());
+}
+
 fn load_cached_endpoints(data_dir: &Path) -> Vec<CachedEndpoint> {
     let Ok(raw) = std::fs::read_to_string(endpoint_cache_path(data_dir)) else {
         return Vec::new();
@@ -182,6 +201,7 @@ struct RuntimeState {
     active_transfer: Option<ActiveTransfer>,
     mirror_children: Vec<(String, std::process::Child)>,
     wireless_mirror_profile: mi_continuity_linux::scrcpy::WirelessMirrorProfile,
+    cross_device_clipboard_enabled: bool,
     force_mdns_refresh: bool,
     seq: u64,
 }
@@ -1614,11 +1634,12 @@ fn handle_rpc(
             Ok(json!({ "accepted": true }))
         }
         "interconnect.getFeatureSettings" => {
-            let (dir, profile) = {
+            let (dir, profile, clipboard_enabled) = {
                 let g = state.lock().unwrap();
                 (
                     g.download_dir.to_string_lossy().into_owned(),
                     g.wireless_mirror_profile.as_str(),
+                    g.cross_device_clipboard_enabled,
                 )
             };
             Ok(json!({
@@ -1629,7 +1650,7 @@ fn handle_rpc(
                     "sharedDesktopEnabled": true,
                     "screenMirroringAudioEnabled": true,
                     "wirelessMirrorProfile": profile,
-                    "crossDeviceClipboardEnabled": true,
+                    "crossDeviceClipboardEnabled": clipboard_enabled,
                     "networkCollaborationEnabled": false,
                     "keyboardMouseShareEnabled": false
                 }
@@ -1672,6 +1693,25 @@ fn handle_rpc(
                 return Ok(json!({
                     "accepted": false,
                     "reason": "Missing wirelessMirrorProfile value"
+                }));
+            }
+            if key == "crossDeviceClipboardEnabled" {
+                if let Some(enabled) = params.get("value").and_then(Value::as_bool) {
+                    let data_dir = {
+                        let mut g = state.lock().unwrap();
+                        g.cross_device_clipboard_enabled = enabled;
+                        g.data_dir.clone()
+                    };
+                    mi_continuity_linux::clipboard::set_enabled(enabled);
+                    save_clipboard_enabled(&data_dir, enabled);
+                    return Ok(json!({
+                        "accepted": true,
+                        "crossDeviceClipboardEnabled": enabled
+                    }));
+                }
+                return Ok(json!({
+                    "accepted": false,
+                    "reason": "Missing crossDeviceClipboardEnabled boolean value"
                 }));
             }
             Ok(json!({ "accepted": true }))
@@ -1976,6 +2016,8 @@ fn main() {
     let cached_endpoints = load_cached_endpoints(&ddir);
     let mitalk_id = load_mitalk_id(&ddir);
     let wireless_mirror_profile = load_wireless_profile(&ddir);
+    let cross_device_clipboard_enabled = load_clipboard_enabled(&ddir);
+    mi_continuity_linux::clipboard::set_enabled(cross_device_clipboard_enabled);
     let state = Arc::new(Mutex::new(RuntimeState {
         data_dir: ddir,
         download_dir: dl_dir,
@@ -2001,6 +2043,7 @@ fn main() {
         active_transfer: None,
         mirror_children: Vec::new(),
         wireless_mirror_profile,
+        cross_device_clipboard_enabled,
         force_mdns_refresh: false,
         seq: 0,
     }));
@@ -2117,6 +2160,7 @@ mod tests {
             active_transfer: None,
             mirror_children: Vec::new(),
             wireless_mirror_profile: Default::default(),
+            cross_device_clipboard_enabled: true,
             force_mdns_refresh: false,
             seq: 0,
         };
@@ -2165,6 +2209,74 @@ mod tests {
             load_wireless_profile(&dir),
             mi_continuity_linux::scrcpy::WirelessMirrorProfile::Smooth
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saves_and_applies_clipboard_enabled_setting() {
+        let dir = std::env::temp_dir().join(format!("hc-clip-pref-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(load_clipboard_enabled(&dir));
+        save_clipboard_enabled(&dir, false);
+        assert!(!load_clipboard_enabled(&dir));
+        save_clipboard_enabled(&dir, true);
+        assert!(load_clipboard_enabled(&dir));
+
+        let state = Arc::new(Mutex::new(RuntimeState {
+            data_dir: dir.clone(),
+            download_dir: dir.clone(),
+            privacy_agreed: true,
+            logged_in: false,
+            user_id: None,
+            c_user_id: None,
+            pass_token: None,
+            nick_name: None,
+            session: None,
+            certs_ready: false,
+            certs_error: None,
+            mitalk_id: None,
+            republish_sessions: false,
+            discovered: HashMap::new(),
+            cached_endpoints: Vec::new(),
+            manual_probe_ips: Vec::new(),
+            adb_endpoints: Default::default(),
+            adb_any_ready: false,
+            adb_ready_ips: Vec::new(),
+            devices: HashMap::new(),
+            selected_device_id: None,
+            active_transfer: None,
+            mirror_children: Vec::new(),
+            wireless_mirror_profile: Default::default(),
+            cross_device_clipboard_enabled: true,
+            force_mdns_refresh: false,
+            seq: 0,
+        }));
+        let (tx, _rx) = mpsc::channel();
+
+        let res = handle_rpc(
+            "interconnect.setFeatureSetting",
+            &json!({ "key": "crossDeviceClipboardEnabled", "value": false }),
+            &state,
+            &tx,
+        )
+        .unwrap();
+        assert_eq!(res["accepted"], true);
+        assert_eq!(res["crossDeviceClipboardEnabled"], false);
+        assert!(!mi_continuity_linux::clipboard::is_enabled());
+        assert!(!load_clipboard_enabled(&dir));
+        let got = handle_rpc("interconnect.getFeatureSettings", &json!({}), &state, &tx).unwrap();
+        assert_eq!(got["settings"]["crossDeviceClipboardEnabled"], false);
+
+        let _ = handle_rpc(
+            "interconnect.setFeatureSetting",
+            &json!({ "key": "crossDeviceClipboardEnabled", "value": true }),
+            &state,
+            &tx,
+        )
+        .unwrap();
+        assert!(mi_continuity_linux::clipboard::is_enabled());
+        assert!(load_clipboard_enabled(&dir));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

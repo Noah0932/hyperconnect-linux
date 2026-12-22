@@ -488,6 +488,7 @@ pub fn sync_target(
     let mut clipboard_count = crate::clipboard::change_count();
     let mut clipboard_scan = Instant::now();
     let mut initial_clipboard = true;
+    let mut was_clipboard_enabled = crate::clipboard::is_enabled();
     let mut last_text: Option<String> = None;
     let mut sequence = private::random::<1>()?[0];
 
@@ -594,48 +595,58 @@ pub fn sync_target(
 
         if network_ready && active_key.is_some() && clipboard_scan.elapsed() >= Duration::from_millis(350) {
             clipboard_scan = Instant::now();
-            let snapshot = crate::clipboard::read_update(clipboard_count, initial_clipboard);
-            initial_clipboard = false;
-            if let Some((count, content)) = snapshot {
-                clipboard_count = count;
+            let clip_enabled = crate::clipboard::is_enabled();
+            if !clip_enabled {
+                was_clipboard_enabled = false;
                 clipboard_offer = None;
-                if file_service.is_some_and(crate::file_channel::clipboard_service) {
-                    port_probe = None;
-                    file_connection = None;
-                    file_port_binding = None;
-                    file_service = None;
+            } else {
+                if !was_clipboard_enabled {
+                    was_clipboard_enabled = true;
+                    initial_clipboard = true;
                 }
-                let text = match content {
-                    crate::clipboard::Content::Text(text) => Some(text),
-                    content @ (crate::clipboard::Content::Files(_)
-                    | crate::clipboard::Content::Image(_)) => {
-                        let image = matches!(&content, crate::clipboard::Content::Image(_));
-                        sequence = (sequence % 127) + 1;
-                        if let Ok(offer) = crate::clipboard_files::Offer::from_content(content, sequence) {
-                            let _ = transport.send(&encrypted_payload(
-                                active_key.as_ref().unwrap(),
-                                &offer.announcement(),
-                            )?);
-                            if image {
-                                on_event(SyncEvent::ClipboardImageOffered);
+                let snapshot = crate::clipboard::read_update(clipboard_count, initial_clipboard);
+                initial_clipboard = false;
+                if let Some((count, content)) = snapshot {
+                    clipboard_count = count;
+                    clipboard_offer = None;
+                    if file_service.is_some_and(crate::file_channel::clipboard_service) {
+                        port_probe = None;
+                        file_connection = None;
+                        file_port_binding = None;
+                        file_service = None;
+                    }
+                    let text = match content {
+                        crate::clipboard::Content::Text(text) => Some(text),
+                        content @ (crate::clipboard::Content::Files(_)
+                        | crate::clipboard::Content::Image(_)) => {
+                            let image = matches!(&content, crate::clipboard::Content::Image(_));
+                            sequence = (sequence % 127) + 1;
+                            if let Ok(offer) = crate::clipboard_files::Offer::from_content(content, sequence) {
+                                let _ = transport.send(&encrypted_payload(
+                                    active_key.as_ref().unwrap(),
+                                    &offer.announcement(),
+                                )?);
+                                if image {
+                                    on_event(SyncEvent::ClipboardImageOffered);
+                                }
+                                clipboard_offer = Some(std::sync::Arc::new(offer));
+                                last_text = None;
                             }
-                            clipboard_offer = Some(std::sync::Arc::new(offer));
-                            last_text = None;
+                            None
                         }
-                        None
+                        crate::clipboard::Content::Unsupported => None,
+                    };
+                    if let Some(text) = text.filter(|t| Some(t) != last_text.as_ref()) {
+                        sequence = (sequence % 127) + 1;
+                        if let Some(payload) = crate::message_center::text_payload(&text, sequence) {
+                            transport.send(&encrypted_payload(
+                                active_key.as_ref().unwrap(),
+                                &payload,
+                            )?)?;
+                            on_event(SyncEvent::ClipboardSent(text.len()));
+                        }
+                        last_text = Some(text);
                     }
-                    crate::clipboard::Content::Unsupported => None,
-                };
-                if let Some(text) = text.filter(|t| Some(t) != last_text.as_ref()) {
-                    sequence = (sequence % 127) + 1;
-                    if let Some(payload) = crate::message_center::text_payload(&text, sequence) {
-                        transport.send(&encrypted_payload(
-                            active_key.as_ref().unwrap(),
-                            &payload,
-                        )?)?;
-                        on_event(SyncEvent::ClipboardSent(text.len()));
-                    }
-                    last_text = Some(text);
                 }
             }
         }
@@ -975,7 +986,7 @@ pub fn sync_target(
                     }
                     if let Some(ev) = crate::message_center::clipboard_event(&plaintext) {
                         if let crate::message_center::ClipboardEvent::Text(text) = ev {
-                            if last_text.as_deref() != Some(text) {
+                            if crate::clipboard::is_enabled() && last_text.as_deref() != Some(text) {
                                 clipboard_offer = None;
                                 if file_service.is_some_and(crate::file_channel::clipboard_service) {
                                     port_probe = None;

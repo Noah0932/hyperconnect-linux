@@ -2,6 +2,7 @@ pub mod account;
 pub mod advertisement;
 pub mod clipboard;
 pub(crate) mod clipboard_files;
+pub(crate) mod wayland_clipboard;
 pub mod file_channel;
 pub mod file_offer;
 pub mod file_protocol;

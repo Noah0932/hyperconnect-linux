@@ -21,5 +21,11 @@ sha1 = "0.10"
 sha2 = "0.10"
 ureq = "2.10"
 url = "2.5"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 x11rb = "0.13"
 x509-cert = { version = "0.2.5", features = ["pem"] }
+
+[dev-dependencies]
+wayland-backend = "0.3"

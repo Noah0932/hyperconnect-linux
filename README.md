@@ -33,7 +33,7 @@
 | **账号与设备证书** | 小米账号令牌 + `p256` / `x509-cert` | 自动生成设备密钥、`device.csr`、`miconnect` 与 LV2 设备证书 |
 | **局域网设备发现** | mDNS 多播 + 单播回退 | 自动过滤虚拟隧道网卡，拆分三条 `QDCOUNT=1` PTR 查询并支持历史端点与 IP 定向探测 |
 | **小米互传** | Lyra ECDH/ECDSA + KCP + AES-GCM | 兼容 `miLyraShareTransfer`，支持电脑与手机双向收发文件（默认保存至 `~/Downloads/HyperConnect`） |
-| **跨设备剪贴板** | `universalClipboard` + `arboard` / `x11rb` | 支持文本、RGBA 图片及 X11 文件管理器复制文件互通 |
+| **跨设备剪贴板** | `universalClipboard` + 原生 Wayland (`ext-data-control-v1` / `wlr-data-control-unstable-v1`) / X11 (`arboard` + `x11rb`) | 支持文本、图片及文件管理器复制文件互通；Wayland 下原生事件驱动，自动回退 X11 |
 | **妙享桌面与最近应用** | 内置 `adb` + `scrcpy` | 支持整屏镜像与单应用独立虚拟屏窗口（带透明背景 HyperOS 应用图标与顶部状态栏） |
 | **无线画质/流畅切换** | 应用内开关 + 守护进程持久化 | 支持「无线高清」（`2400px / 6M / H.265`）与「无线流畅」（`1600px / 3M / H.265`）一键切换；USB 有线自动满画质 |
 | **应用内配对弹窗** | 同主题模态框 + 加载过渡 | 无需 `zenity` 等外部依赖，支持无线 ADB 配对码配对、局域网扫描、指定 IP 探测与失败重连检测 |
