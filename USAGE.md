@@ -314,6 +314,7 @@ Linux 端通过开源 `adb` + `scrcpy` 驱动手机投屏与键鼠控制，需�
 
 ### 4. Linux Mint Cinnamon 托盘右键空白黑条，或 KDE Plasma Wayland 等桌面托盘点击无响应？
 - Linux 版系统托盘基于 D-Bus `StatusNotifierItem` / `DBusMenu` 协议实现，与 `--ozone-platform=x11` 无关；请升级至已包含托盘修复的安装包并完全重启应用。
+- 本地打包会自动修补兼容的 Electron 运行时。已含修复的便携包可直接启动。若从源码目录运行尚未修补的客户端，请先执行 `python3 tools/patch-linux-tray.py HyperConnect_AI/resources/app.asar`（会修改该文件）。
 - 修复后已绑定原生 `DBusMenu`（并移除 Windows 专属 `\u2007` 空白填充与首尾多余分隔线、禁用设备名分组标题的点击行为），支持**左键点击**托盘图标切换主窗口显示/隐藏，**右键点击**打开原生系统托盘菜单（显示主窗口 / 新建对话 / 在线手机「妙享桌面」 / 发送文件 / 设置 / 退出）。
 
 ### 5. 如何查看运行日志或清理缓存？

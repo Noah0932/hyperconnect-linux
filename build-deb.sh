@@ -68,6 +68,7 @@ mkdir -p "$STAGE/DEBIAN" \
          "$STAGE/usr/share/icons/hicolor/256x256/apps"
 
 cp -a "$APP_SRC/." "$STAGE/opt/hyperconnect-ai/"
+python3 "$DIR/tools/patch-linux-tray.py" "$STAGE/opt/hyperconnect-ai/resources/app.asar"
 
 cat > "$STAGE/opt/hyperconnect-ai/hyperconnect-ai" <<'EOF'
 #!/usr/bin/env bash

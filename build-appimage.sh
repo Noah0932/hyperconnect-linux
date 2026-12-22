@@ -95,6 +95,7 @@ mkdir -p "$APPDIR/usr/lib/hyperconnect-ai" \
          "$APPDIR/usr/share/icons/hicolor/256x256/apps"
 
 cp -a "$APP_SRC/." "$APPDIR/usr/lib/hyperconnect-ai/"
+python3 "$DIR/tools/patch-linux-tray.py" "$APPDIR/usr/lib/hyperconnect-ai/resources/app.asar"
 
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/usr/bin/env bash
