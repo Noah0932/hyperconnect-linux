@@ -131,6 +131,10 @@ MAIN_PATCHES = [
         'return e==="1"||e==="true"}function Ccr(e){if(e.isMinimized()&&e.restore(),c2n()){e.isVisible()||e.showInactive();return}e.isVisible()||e.show(),e.isFocused()||e.focus()}function URe(){!ur||ur.isDestroyed()||Ccr(ur)}',
         'return e==="1"||e==="true"}function Ccr(e){if(c2n()){e.isMinimized()&&e.restore(),e.isVisible()||e.showInactive();return}wv(e)}function URe(){!ur||ur.isDestroyed()||Ccr(ur)}',
     ),
+    (
+        'e.presentationTimeout=setTimeout(()=>{let t=this.records.get(e.id);!t||t.presented||(console.error("[AdaptiveNotificationHost] renderer was not ready to present within 5000ms",{id:t.id,webContentsId:t.window.webContents.id}),this.closeRecord(t,"renderer-presentation-timeout"))},Lqi)',
+        'e.presentationTimeout=setTimeout(()=>{let t=this.records.get(e.id);!t||t.presented||(console.warn("[AdaptiveNotificationHost] renderer not ready; forcing present",{id:t.id,webContentsId:t.window.webContents.id}),this.presentRecord(t))},Lqi)',
+    ),
 ]
 
 QUICKLOCK_PATCHES = [

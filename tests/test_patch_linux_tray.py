@@ -91,6 +91,8 @@ class PatchTests(unittest.TestCase):
             quick_text = quick_bytes.decode("utf-8")
             self.assertIn("__miclawScheduleLinuxTraySync", main_text)
             self.assertIn("showMainWindow", main_text)
+            self.assertIn("renderer not ready; forcing present", main_text)
+            self.assertNotIn("renderer-presentation-timeout", main_text)
             self.assertNotIn(patch.V1_MARKER, main_text)
             self.assertIn('setDesktopName("hyperconnect-ai.desktop")', quick_text)
 
