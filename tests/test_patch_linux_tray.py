@@ -2,7 +2,9 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import struct
+import subprocess
 import tempfile
 import unittest
 
@@ -91,6 +93,11 @@ class PatchTests(unittest.TestCase):
             quick_text = quick_bytes.decode("utf-8")
             self.assertIn("__miclawScheduleLinuxTraySync", main_text)
             self.assertIn("showMainWindow", main_text)
+            self.assertIn("renderer not ready; forcing present", main_text)
+            self.assertIn("renderer-never-ready", main_text)
+            self.assertIn("contentSent", main_text)
+            self.assertIn("presentationCleanup", main_text)
+            self.assertNotIn("renderer-presentation-timeout", main_text)
             self.assertNotIn(patch.V1_MARKER, main_text)
             self.assertIn('setDesktopName("hyperconnect-ai.desktop")', quick_text)
 
@@ -112,6 +119,66 @@ class PatchTests(unittest.TestCase):
 
             _, body = read_asar_entries(p_v1.read_bytes())
             self.assertNotIn(patch.V1_MARKER.encode("utf-8"), body)
+
+    def test_old_v2_patched_bundle_upgrades_to_notification_fix(self):
+        old_v2_main = patch.apply_patches(
+            MAIN, patch.V2_MAIN_PATCHES, is_already_patched=False
+        )
+        self.assertNotIn("renderer-never-ready", old_v2_main)
+
+        with tempfile.TemporaryDirectory() as temp:
+            p_fresh = Path(temp) / "fresh.asar"
+            p_old_v2 = Path(temp) / "old-v2.asar"
+            write_asar(p_fresh, MAIN, QUICKLOCK)
+            write_asar(p_old_v2, old_v2_main, QUICKLOCK)
+
+            self.assertTrue(patch.patch_asar(p_fresh))
+            self.assertTrue(patch.patch_asar(p_old_v2))
+            self.assertEqual(p_fresh.read_bytes(), p_old_v2.read_bytes())
+            upgraded = p_old_v2.read_bytes()
+            self.assertFalse(patch.patch_asar(p_old_v2))
+            self.assertEqual(upgraded, p_old_v2.read_bytes())
+
+    @unittest.skipUnless(shutil.which("node"), "node is required for notification lifecycle tests")
+    def test_adaptive_notification_lifecycle(self):
+        fixture = Path(__file__).parent / "fixtures" / "adaptive_notification_host.js"
+        patched = patch.apply_patches(
+            fixture.read_text(), patch.NOTIFICATION_MAIN_PATCHES, is_already_patched=False
+        )
+        prelude = """const Hqi = (e) => e === undefined ? 2 : e;
+const Pqi = class {};
+const BYt = { getPrimaryDisplay(){ return { workArea: { x: 0, y: 0, width: 1920, height: 1080 } }; } };
+const Nqi = { join(...parts){ return parts.join('/'); } };
+const S0 = { RENDER: 'adaptiveNotification:render' };
+const Lqi = 5000, Oqi = 5000, W1e = 344, MYt = 328, H1e = 12, GP = 20, xqi = 2;
+const Wqi = () => false;
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            host_path = Path(temp) / "adaptive_notification_host.mjs"
+            host_path.write_text(prelude + patched + "\nexport { zqi };\n")
+            harness = Path(__file__).with_name("adaptive_notification_lifecycle.mjs")
+            result = subprocess.run(
+                [shutil.which("node"), str(harness), str(host_path)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(
+                result.returncode,
+                0,
+                f"node stdout:\n{result.stdout}\nnode stderr:\n{result.stderr}",
+            )
+
+    def test_incomplete_v2_bundle_fails_closed_without_modifying_file(self):
+        partial = MAIN
+        for old, new in patch.V2_MAIN_PATCHES[:-1]:
+            partial = patch.replace_once(partial, old, new)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "partial-v2.asar"
+            write_asar(path, partial, QUICKLOCK)
+            original = path.read_bytes()
+            with self.assertRaises(ValueError):
+                patch.patch_asar(path)
+            self.assertEqual(original, path.read_bytes())
 
     def test_unknown_bundle_fails_closed_without_modifying_file(self):
         with tempfile.TemporaryDirectory() as temp:

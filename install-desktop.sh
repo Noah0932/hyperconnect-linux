@@ -10,7 +10,8 @@ else
 fi
 ICON_SRC="$APP_DIR/resources/icons/png/256x256.png"
 DESKTOP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
+ICON_THEME_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor"
+ICON_DIR="$ICON_THEME_DIR/256x256/apps"
 
 mkdir -p "$DESKTOP_DIR" "$ICON_DIR"
 cp -f "$ICON_SRC" "$ICON_DIR/hyperconnect-ai.png"
@@ -32,6 +33,9 @@ EOF
 chmod +x "$DESKTOP_DIR/hyperconnect-ai.desktop"
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$DESKTOP_DIR" || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -q -t -f "$ICON_THEME_DIR" || true
 fi
 
 echo "Installed desktop entry: $DESKTOP_DIR/hyperconnect-ai.desktop"

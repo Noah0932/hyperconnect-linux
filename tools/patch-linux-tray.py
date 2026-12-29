@@ -4,7 +4,8 @@
 Supports:
   - Unpatched upstream HyperConnect app.asar (applies v2 patches to main.js & quickLock.js)
   - v1-patched app.asar containing `/* hyperconnect-linux-tray-v1 */` (upgrades cleanly to v2)
-  - Already v2-patched app.asar (idempotent no-op)
+  - Older v2-patched app.asar without the notification lifecycle fixes (upgrades cleanly)
+  - Already fully patched app.asar (idempotent no-op)
 
 Fail closed if an unsupported Electron bundle is supplied. No npm packages are required.
 """
@@ -46,7 +47,7 @@ V1_MAIN_PATCHES = [
     ),
 ]
 
-MAIN_PATCHES = [
+V2_MAIN_PATCHES = [
     (
         'var gXt=0;function wv(e){return!e||e.isDestroyed()?null:(e.isMinimized()&&e.restore(),e.isVisible()||e.show(),e.isFocused()||e.focus(),e)}function JY(e){if(!e||e.isDestroyed())return null;',
         'var gXt=0;function wv(e){if(!e||e.isDestroyed())return null;let t=e.isVisible();if(e.isMinimized()&&e.restore(),e.isVisible()||e.show(),process.platform==="linux"){try{typeof e.moveTop=="function"&&e.moveTop()}catch{}if(!process.env.WAYLAND_DISPLAY)try{e.setAlwaysOnTop(!0),e.focus(),e.setAlwaysOnTop(!1)}catch{}return e.isFocused()||e.focus(),t&&process.env.WAYLAND_DISPLAY&&!e.isFocused()&&setTimeout(()=>{!e||e.isDestroyed()||!e.isVisible()||!e.isMinimized()&&e.isFocused()||(e.hide(),setImmediate(()=>{!e||e.isDestroyed()||(e.isMinimized()&&e.restore(),e.show(),e.focus())}))},90),e}return e.isFocused()||e.focus(),e}function JY(e){if(!e||e.isDestroyed())return null;',
@@ -133,6 +134,27 @@ MAIN_PATCHES = [
     ),
 ]
 
+NOTIFICATION_MAIN_PATCHES = [
+    (
+        'updateHeight(e,t){let r=this.records.get(e);if(!r||r.window.isDestroyed())return;let i=Math.max(48,Math.min(640,Math.ceil(t)));',
+        'updateHeight(e,t){let r=this.records.get(e);if(!r||r.window.isDestroyed())return;this.clearPresentationTimeout(r);let i=Math.max(48,Math.min(640,Math.ceil(t)));',
+    ),
+    (
+        'render(e){e.window.isDestroyed()||(e.window.setSize(this.cardWidth(e.input),e.height,!1),e.window.webContents.send(S0.RENDER,{id:e.id,input:e.input}))}',
+        'render(e){e.window.isDestroyed()||(e.contentSent=!0,e.window.setSize(this.cardWidth(e.input),e.height,!1),e.window.webContents.send(S0.RENDER,{id:e.id,input:e.input}))}',
+    ),
+    (
+        'clearPresentationTimeout(e){e.presentationTimeout&&(clearTimeout(e.presentationTimeout),e.presentationTimeout=null)}',
+        'clearPresentationTimeout(e){e.presentationTimeout&&(clearTimeout(e.presentationTimeout),e.presentationTimeout=null),e.presentationCleanup&&(clearTimeout(e.presentationCleanup),e.presentationCleanup=null)}',
+    ),
+    (
+        'e.presentationTimeout=setTimeout(()=>{let t=this.records.get(e.id);!t||t.presented||(console.error("[AdaptiveNotificationHost] renderer was not ready to present within 5000ms",{id:t.id,webContentsId:t.window.webContents.id}),this.closeRecord(t,"renderer-presentation-timeout"))},Lqi)',
+        'e.presentationTimeout=setTimeout(()=>{let t=this.records.get(e.id);if(!t||t.presented)return;let i=t.window.webContents.id;t.contentSent?(console.warn("[AdaptiveNotificationHost] renderer not ready; forcing present",{id:t.id,webContentsId:i}),this.presentRecord(t)):console.warn("[AdaptiveNotificationHost] window load pending; waiting before present",{id:t.id,webContentsId:i}),t.presentationCleanup||(t.presentationCleanup=setTimeout(()=>{let r=this.records.get(t.id);r&&r===t&&(console.error("[AdaptiveNotificationHost] renderer never became ready; closing notification",{id:r.id,webContentsId:r.window.isDestroyed()?null:r.window.webContents.id}),this.closeRecord(r,"renderer-never-ready"))},3e4))},Lqi)',
+    ),
+]
+
+MAIN_PATCHES = V2_MAIN_PATCHES + NOTIFICATION_MAIN_PATCHES
+
 QUICKLOCK_PATCHES = [
     (
         'Ur(),Rt(),process.platform==="linux"&&(c.commandLine.appendSwitch("no-sandbox"),c.commandLine.appendSwitch("no-zygote"),c.commandLine.appendSwitch("disable-dev-shm-usage")),',
@@ -158,13 +180,19 @@ def apply_patches(source, patches, is_already_patched=None):
 
 
 def patch_main(source):
-    if V1_MARKER not in source and all(source.count(new) == 1 for _, new in MAIN_PATCHES):
-        return source
     if V1_MARKER in source:
         if source.count(V1_MARKER) != 1:
             raise ValueError("Incomplete v1 tray patch")
         for v1_old, v1_new in reversed(V1_MAIN_PATCHES):
             source = replace_once(source, v1_new, v1_old)
+    v2_done = all(source.count(new) == 1 for _, new in V2_MAIN_PATCHES)
+    notification_done = all(source.count(new) == 1 for _, new in NOTIFICATION_MAIN_PATCHES)
+    if v2_done and notification_done:
+        return source
+    if v2_done:
+        return apply_patches(source, NOTIFICATION_MAIN_PATCHES, is_already_patched=False)
+    if notification_done:
+        raise ValueError("Unsupported Electron bundle: notification patch present without complete v2 tray patches")
     return apply_patches(source, MAIN_PATCHES, is_already_patched=False)
 
 

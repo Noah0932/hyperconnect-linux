@@ -358,7 +358,7 @@ Linux 端未搭载 Windows 闭源免 ADB 私有投屏驱动，妙享桌面与应
   - 使用 Linux 无边框 DOM 标题栏与窗口缩放控件替代 Chromium `titleBarOverlay` 覆盖层，消除设置弹窗与右侧助手栏 `[+]` 按钮右上角白块遮挡，并加宽小米互传设备球标题栏避免长设备名截断；
   - 将小米互传通知弹窗切换为高对比卡片样式，动作按钮文案适配 Linux（`打开` / `存储位置查看`）；
   - 将运行时内置 `sharp` 从 `0.33.5`（`libvips@1.0.4`）升级至 **`0.34.5`**（`@img/sharp-libvips-*@1.2.4`），彻底解决 Linux 互传发送图片/视频生成缩略图时触发 `VImage8.h` 断言 `SIGABRT` 闪退的问题；
-  - Linux 打包时通过 `tools/patch-linux-tray.py` 幂等修补 `main.js` 与 `quickLock.js`（兼容未修补、v1 与已修补的 `app.asar`）：使用 `tray.setContextMenu()` 绑定原生 `DBusMenu` 并在设备状态/语言/主题变化时防抖同步，左键切换主窗口（含失焦防抖保护），优化 Wayland 窗口唤醒与隐藏窗口下文件选择框父窗口行为，移除 Windows 专属 `\u2007` 填充字符与首尾多余分隔线，禁用设备名分组标题点击，并导出 `CHROME_DESKTOP` / `app.setDesktopName("hyperconnect-ai.desktop")` 关联桌面入口；
+  - Linux 打包时通过 `tools/patch-linux-tray.py` 幂等修补 `main.js` 与 `quickLock.js`（兼容未修补、v1 与已修补的 `app.asar`）：使用 `tray.setContextMenu()` 绑定原生 `DBusMenu` 并在设备状态/语言/主题变化时防抖同步，左键切换主窗口（含失焦防抖保护），优化 Wayland 窗口唤醒与隐藏窗口下文件选择框父窗口行为，移除 Windows 专属 `\u2007` 填充字符与首尾多余分隔线，禁用设备名分组标题点击，通知渲染器超过 5 秒未就绪时强制展示通知卡片（避免手机文件传输确认弹窗被静默丢弃），并导出 `CHROME_DESKTOP` / `app.setDesktopName("hyperconnect-ai.desktop")` 关联桌面入口；
   - 使用系统 `libsecret`（`keytar`）与系统 `python3` / `git` / `ripgrep`。
 
 ---
