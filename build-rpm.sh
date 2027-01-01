@@ -95,19 +95,11 @@ mkdir -p %{buildroot}/opt/hyperconnect-ai \
          %{buildroot}/usr/share/icons/hicolor/256x256/apps
 
 cp -a "${APP_SRC}/." %{buildroot}/opt/hyperconnect-ai/
-python3 "${DIR}/tools/patch-linux-tray.py" "%{buildroot}/opt/hyperconnect-ai/resources/app.asar"
+bash "${DIR}/tools/stage-linux-app.sh" "%{buildroot}/opt/hyperconnect-ai" "${RPM_ARCH}"
 
-cat > %{buildroot}/opt/hyperconnect-ai/hyperconnect-ai <<'WRAPPER'
-#!/usr/bin/env bash
-export CHROME_DESKTOP="\${CHROME_DESKTOP:-hyperconnect-ai.desktop}"
-export ELECTRON_OZONE_PLATFORM_HINT="\${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
-if [[ -z "\${MICLAW_INTERCONNECT_HOST:-}" && -x /opt/hyperconnect-ai/resources/native-interconnect/linux/mi-continuity-linux ]]; then
-  export MICLAW_INTERCONNECT_HOST="/opt/hyperconnect-ai/resources/native-interconnect/linux/mi-continuity-linux"
-fi
-exec /opt/hyperconnect-ai/hyperConnect "\$@"
-WRAPPER
+cp -f "${DIR}/tools/hyperconnect-launcher.sh" %{buildroot}/opt/hyperconnect-ai/hyperconnect-ai
 chmod 0755 %{buildroot}/opt/hyperconnect-ai/hyperconnect-ai
-ln -s /opt/hyperconnect-ai/hyperconnect-ai %{buildroot}/usr/bin/hyperconnect-ai
+ln -s ../../opt/hyperconnect-ai/hyperconnect-ai %{buildroot}/usr/bin/hyperconnect-ai
 
 cp -f "${APP_SRC}/resources/icons/png/256x256.png" \
       %{buildroot}/usr/share/icons/hicolor/256x256/apps/hyperconnect-ai.png
@@ -119,7 +111,7 @@ Name=小米互联服务 (HyperConnect AI)
 Name[zh_CN]=小米互联服务
 GenericName=HyperConnect AI
 Comment=Xiaomi HyperConnect & Super XiaoAi AI Assistant (Linux Port)
-Exec=/usr/bin/hyperconnect-ai %U
+Exec=hyperconnect-ai %U
 Icon=hyperconnect-ai
 Terminal=false
 Categories=Utility;Network;

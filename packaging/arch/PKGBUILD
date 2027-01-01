@@ -33,20 +33,12 @@ package() {
              "$pkgdir/usr/share/icons/hicolor/256x256/apps"
 
   cp -a "$src_root/." "$pkgdir/opt/hyperconnect-ai/"
-  python3 "${HYPERCONNECT_LOCAL_DIR:-$startdir/../..}/tools/patch-linux-tray.py" \
-    "$pkgdir/opt/hyperconnect-ai/resources/app.asar" || return 1
+  bash "${HYPERCONNECT_LOCAL_DIR:-$startdir/../..}/tools/stage-linux-app.sh" \
+    "$pkgdir/opt/hyperconnect-ai" "$CARCH" || return 1
 
-  cat > "$pkgdir/opt/hyperconnect-ai/hyperconnect-ai" <<'EOF'
-#!/usr/bin/env bash
-export CHROME_DESKTOP="${CHROME_DESKTOP:-hyperconnect-ai.desktop}"
-export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
-if [[ -z "${MICLAW_INTERCONNECT_HOST:-}" && -x /opt/hyperconnect-ai/resources/native-interconnect/linux/mi-continuity-linux ]]; then
-  export MICLAW_INTERCONNECT_HOST="/opt/hyperconnect-ai/resources/native-interconnect/linux/mi-continuity-linux"
-fi
-exec /opt/hyperconnect-ai/hyperConnect "$@"
-EOF
-  chmod 0755 "$pkgdir/opt/hyperconnect-ai/hyperconnect-ai"
-  ln -s /opt/hyperconnect-ai/hyperconnect-ai "$pkgdir/usr/bin/hyperconnect-ai"
+  install -Dm755 "${HYPERCONNECT_LOCAL_DIR:-$startdir/../..}/tools/hyperconnect-launcher.sh" \
+    "$pkgdir/opt/hyperconnect-ai/hyperconnect-ai"
+  ln -s ../../opt/hyperconnect-ai/hyperconnect-ai "$pkgdir/usr/bin/hyperconnect-ai"
 
   if [[ -f "$pkgdir/opt/hyperconnect-ai/chrome-sandbox" ]]; then
     chmod 4755 "$pkgdir/opt/hyperconnect-ai/chrome-sandbox" || true
@@ -62,7 +54,7 @@ Name=小米互联服务 (HyperConnect AI)
 Name[zh_CN]=小米互联服务
 GenericName=HyperConnect AI
 Comment=Xiaomi HyperConnect & Super XiaoAi AI Assistant (Linux Port)
-Exec=/usr/bin/hyperconnect-ai %U
+Exec=hyperconnect-ai %U
 Icon=hyperconnect-ai
 Terminal=false
 Categories=Utility;Network;

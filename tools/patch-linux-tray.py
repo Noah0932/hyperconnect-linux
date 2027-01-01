@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Patch the supported HyperConnect app.asar with the complete v2 Linux tray & window fixes.
+"""Patch the supported HyperConnect app.asar with the complete v2 Linux tray, window, SSO validation, and continuity IPC fixes.
 
 Supports:
-  - Unpatched upstream HyperConnect app.asar (applies v2 patches to main.js & quickLock.js)
-  - v1-patched app.asar containing `/* hyperconnect-linux-tray-v1 */` (upgrades cleanly to v2)
-  - Already v2-patched app.asar (idempotent no-op)
+  - Unpatched upstream HyperConnect app.asar (applies v2 tray, SSO secondary validation, and continuity IPC patches)
+  - v1-patched app.asar containing `/* hyperconnect-linux-tray-v1 */` (upgrades cleanly)
+  - v2-tray-only patched app.asar (upgrades cleanly with SSO secondary validation and continuity IPC patches)
+  - Already fully patched app.asar (idempotent no-op)
 
 Fail closed if an unsupported Electron bundle is supplied. No npm packages are required.
 """
@@ -140,6 +141,138 @@ QUICKLOCK_PATCHES = [
     ),
 ]
 
+PREVIOUS_SSO_PATCHES = [
+    (
+        'if(i.bSecondValidation&&i.notificationUrl)throw console.error("[SSO:ServiceTokenManager] \\u2717 Second validation required:",i.notificationUrl),new Error(`Second validation required: ${i.notificationUrl}`);',
+        'if(i.bSecondValidation&&i.notificationUrl)throw console.warn("[SSO:ServiceTokenManager] Secondary validation required"),new _ne("Secondary validation required",i.notificationUrl);',
+    ),
+    (
+        'async refreshServiceToken(e){let t=this.account.getAccount()?.userId;if(!t)throw new Error("No account loaded");this.assertRefreshAllowed(t,e);let r=this.getRefreshKey(t,e),i=this.inFlightRefresh.get(r);if(i)return console.log(`[SSO:ServiceTokenManager] Dedup: reusing in-flight refresh for sid "${e}"`),i;let n=this.doRefreshServiceToken(e,t);this.inFlightRefresh.set(r,n);try{return await n}finally{this.inFlightRefresh.get(r)===n&&this.inFlightRefresh.delete(r)}}',
+        'async refreshServiceToken(e){let t=this.account.getAccount()?.userId;if(!t)throw new Error("No account loaded");this.assertRefreshAllowed(t,e);let r=this.getRefreshKey(t,e),s=this.__miclawSecValBackoff||(this.__miclawSecValBackoff=new Map),b=s.get(r),now=Date.now();if(b&&now<b.nextRetryAt)throw new _ne("Secondary validation cooldown",b.url);let i=this.inFlightRefresh.get(r);if(i)return console.log(`[SSO:ServiceTokenManager] Dedup: reusing in-flight refresh for sid "${e}"`),i;let n=(async()=>{try{let tok=await this.doRefreshServiceToken(e,t);return s.delete(r),tok}catch(err){if(err?.name==="SecondaryValidationError"&&err.notificationUrl&&e!=="passportapi"&&typeof this.__miclawSecondaryValidator=="function"){let ok=!1;try{this.__miclawSecValPromise||(this.__miclawSecValPromise=Promise.resolve().then(()=>this.__miclawSecondaryValidator(e,err.notificationUrl)).finally(()=>{this.__miclawSecValPromise=null})),ok=await this.__miclawSecValPromise}catch{ok=!1}if(ok){s.delete(r);let tok=await this.doRefreshServiceToken(e,t);return s.delete(r),tok}let prev=s.get(r),fails=(prev?.fails??0)+1,delay=[6e4,3e5,9e5,18e5][Math.min(fails-1,3)];s.set(r,{nextRetryAt:Date.now()+delay,fails,url:err.notificationUrl});console.warn(`[SSO:ServiceTokenManager] Secondary validation cancelled or failed for sid "${e}", backing off ${Math.round(delay/1e3)}s`)}throw err}})();this.inFlightRefresh.set(r,n);try{return await n}finally{this.inFlightRefresh.get(r)===n&&this.inFlightRefresh.delete(r)}}',
+    ),
+    (
+        'qhn=class{constructor(e,t,r,i,n,s,a,o){this.account=e,this.serviceTokenManager=t,this.userInfoService=r,this.businessSIDManager=i,this.httpClient=n,this.cryptoUtil=s,this.reportManager=a,this.deviceIdProvider=o}',
+        'qhn=class{constructor(e,t,r,i,n,s,a,o){this.account=e,this.serviceTokenManager=t,this.userInfoService=r,this.businessSIDManager=i,this.httpClient=n,this.cryptoUtil=s,this.reportManager=a,this.deviceIdProvider=o,t&&(t.__miclawSecondaryValidator=async(u,l)=>{let{ValidationWindow:c}=await Promise.resolve().then(()=>(jIe(),qY)),d=new c(this.savedLoginSession||void 0),h=await d.show(l);return h?.success&&h.cookies&&Object.keys(h.cookies).length>0&&await this.updateAccountCookies(h.cookies),!!h?.success})}',
+    ),
+]
+
+PREVIOUS_IPC_PATCHES = [
+    (
+        'async request(b,M){let I=t()?.getService();if(!I)throw new Error("[continuity-ipc] interconnect service not ready");return D(),I.getServer().call(b,M??{},{clientId:es})}',
+        'async request(b,M){let I=t()?.getService();if(!I)throw new Error("[continuity-ipc] interconnect service not ready");D();let S=I.getServer(),W=ms=>new Promise((res,rej)=>{if(S.hasConnection?.(es)){res();return}if(typeof S.onClientConnection!="function"){rej(new Error(`RPC call ${b} failed: client ${es} disconnected`));return}let done=!1,timer=null,cb=(id,up)=>{id!==es||!up||done||(done=!0,timer&&clearTimeout(timer),S.offClientConnection?.(cb),res())};timer=setTimeout(()=>{done||(done=!0,S.offClientConnection?.(cb),rej(new Error(`RPC call ${b} failed: client ${es} handshake not complete`)))},ms),S.onClientConnection(cb),S.hasConnection?.(es)&&cb(es,!0)}),waitMs=Number(process.env.MICLAW_CONTINUITY_WAIT_MS)||1e4;if(S.hasConnection&&!S.hasConnection(es))await W(waitMs);try{return await S.call(b,M??{},{clientId:es})}catch(err){let msg=err instanceof Error?err.message:String(err);if(/client \\S+ disconnected|handshake not complete/i.test(msg)&&typeof S.onClientConnection=="function")return await W(Math.min(waitMs,5e3)),await S.call(b,M??{},{clientId:es});throw err}}',
+    ),
+]
+
+
+# Keep the first issue #9 patch upgradeable for previously patched local runtimes.
+SSO_VALIDATION_PATCHES = [
+    PREVIOUS_SSO_PATCHES[0],
+    (
+        PREVIOUS_SSO_PATCHES[1][0],
+        """async refreshServiceToken(sid){
+          const uid=this.account.getAccount()?.userId;
+          if(!uid)throw new Error("No account loaded");
+          this.assertRefreshAllowed(uid,sid);
+          const key=this.getRefreshKey(uid,sid);
+          const pending=this.inFlightRefresh.get(key);
+          if(pending)return pending;
+          const cooldowns=this.__miclawSecValBackoff??=new Map();
+          const previous=cooldowns.get(key);
+          if(previous && Date.now()<previous.nextRetryAt)throw new _ne("Secondary validation cooldown");
+          const challenged=err=>err?.name==="SecondaryValidationError" && err.notificationUrl;
+          const refresh=async()=>{
+            const token=await this.doRefreshServiceToken(sid,uid);
+            cooldowns.delete(key);
+            return token;
+          };
+          const operation=refresh().catch(async err=>{
+            if(!challenged(err) || sid==="passportapi" || !this.__miclawSecondaryValidator)throw err;
+            const windows=this.__miclawSecValWindows??=new Map();
+            if(!windows.has(uid)){
+              const pending=Promise.resolve()
+                .then(()=>this.__miclawSecondaryValidator(uid,err.notificationUrl))
+                .finally(()=>windows.delete(uid));
+              windows.set(uid,pending);
+            }
+            const ok=await windows.get(uid).catch(()=>false);
+            if(this.account.getAccount()?.userId!==uid)throw new Error("Account changed during validation");
+            if(ok){
+              this.assertRefreshAllowed(uid,sid);
+              try{return await refresh()}catch(retryError){
+                if(!challenged(retryError))throw retryError;
+                err=retryError;
+              }
+            }
+            const fails=(previous?.fails??0)+1;
+            const delay=[60000,300000,900000,1800000][Math.min(fails-1,3)];
+            cooldowns.set(key,{nextRetryAt:Date.now()+delay,fails});
+            console.warn(`[SSO:ServiceTokenManager] Secondary validation failed for sid "${sid}", backing off ${delay/1000}s`);
+            throw err;
+          });
+          this.inFlightRefresh.set(key,operation);
+          try{return await operation}finally{
+            if(this.inFlightRefresh.get(key)===operation)this.inFlightRefresh.delete(key);
+          }
+        }""",
+    ),
+    (
+        PREVIOUS_SSO_PATCHES[2][0],
+        PREVIOUS_SSO_PATCHES[2][0][:-1] + """;
+          if(t)t.__miclawSecondaryValidator=async(uid,url)=>{
+            if(t.account.getAccount()?.userId!==uid)return false;
+            const target=new URL(url);
+            if(target.origin!=="https://account.xiaomi.com" || target.username || target.password)return false;
+            const {ValidationWindow}=await Promise.resolve().then(()=>(jIe(),qY));
+            const result=await new ValidationWindow(this.savedLoginSession||void 0).show(url);
+            if(!result?.success || t.account.getAccount()?.userId!==uid)return false;
+            const cookies=result.cookies;
+            if(cookies?.userId && String(cookies.userId)!==String(uid))return false;
+            if(cookies && Object.keys(cookies).length)await this.updateAccountCookies(cookies);
+            return true;
+          };
+        }""",
+    ),
+]
+
+CONTINUITY_IPC_PATCHES = [
+    (
+        PREVIOUS_IPC_PATCHES[0][0],
+        """async request(b,M){
+          const service=t()?.getService();
+          if(!service)throw new Error("[continuity-ipc] interconnect service not ready");
+          D();
+          const server=service.getServer();
+          const wait=ms=>new Promise((resolve,reject)=>{
+            if(server.hasConnection?.(es))return resolve();
+            if(!server.onClientConnection)return reject(new Error(`client ${es} disconnected`));
+            const finish=()=>{
+              clearTimeout(timer);
+              server.offClientConnection?.(connected);
+            };
+            const connected=(id,up)=>{
+              if(id===es && up){finish();resolve()}
+            };
+            const timer=setTimeout(()=>{
+              finish();
+              reject(new Error(`RPC call ${b} failed: client ${es} handshake not complete`));
+            },ms);
+            server.onClientConnection(connected);
+            if(server.hasConnection?.(es))connected(es,true);
+          });
+          const timeout=Number(process.env.MICLAW_CONTINUITY_WAIT_MS)||10000;
+          if(server.hasConnection && !server.hasConnection(es))await wait(timeout);
+          const call=()=>server.call(b,M??{},{clientId:es});
+          try{return await call()}catch(err){
+            const message=String(err?.message??err);
+            if(b!=="continuity.setMitalkId" || !server.onClientConnection ||
+               !(message.includes(`client ${es} disconnected`) || message.includes(`client ${es} handshake not complete`)))throw err;
+            await wait(Math.min(timeout,5000));
+            return call();
+          }
+        }""",
+    ),
+]
+
 
 def replace_once(source, old, new):
     if source.count(old) != 1:
@@ -158,14 +291,19 @@ def apply_patches(source, patches, is_already_patched=None):
 
 
 def patch_main(source):
-    if V1_MARKER not in source and all(source.count(new) == 1 for _, new in MAIN_PATCHES):
-        return source
     if V1_MARKER in source:
         if source.count(V1_MARKER) != 1:
             raise ValueError("Incomplete v1 tray patch")
         for v1_old, v1_new in reversed(V1_MAIN_PATCHES):
             source = replace_once(source, v1_new, v1_old)
-    return apply_patches(source, MAIN_PATCHES, is_already_patched=False)
+    source = apply_patches(source, MAIN_PATCHES)
+    for previous in (PREVIOUS_SSO_PATCHES, PREVIOUS_IPC_PATCHES):
+        if all(source.count(new) == 1 for _, new in previous):
+            for old, new in previous:
+                source = replace_once(source, new, old)
+    source = apply_patches(source, SSO_VALIDATION_PATCHES)
+    source = apply_patches(source, CONTINUITY_IPC_PATCHES)
+    return source
 
 
 def patch_quicklock(source):
@@ -215,7 +353,7 @@ def replace_packed_entry(header, body, entry, label, patch_fn):
     return body[:offset] + after + body[offset + size:], True
 
 
-def patch_asar(path):
+def patch_asar(path, *, update_sqlite=False):
     original = path.read_bytes()
     if len(original) < 16:
         raise ValueError("Invalid ASAR header")
@@ -232,7 +370,21 @@ def patch_asar(path):
     body, quicklock_changed = replace_packed_entry(
         header, body, dist_electron["quickLock.js"], "dist-electron/quickLock.js", patch_quicklock
     )
-    if not (main_changed or quicklock_changed):
+    sqlite_changed = False
+    if update_sqlite:
+        relative = Path("node_modules/better-sqlite3/build/Release/better_sqlite3.node")
+        entry = header
+        for part in relative.parts:
+            entry = entry["files"][part]
+        if not entry.get("unpacked"):
+            raise ValueError("Expected unpacked better_sqlite3.node")
+        data = (path.with_name(path.name + ".unpacked") / relative).read_bytes()
+        updated = {"size": len(data)}
+        if "integrity" in entry:
+            updated["integrity"] = integrity(data, entry["integrity"]["blockSize"])
+        sqlite_changed = any(entry[key] != value for key, value in updated.items())
+        entry.update(updated)
+    if not (main_changed or quicklock_changed or sqlite_changed):
         return False
 
     encoded = json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -257,10 +409,12 @@ def patch_asar(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--update-sqlite", action="store_true",
+                        help="Refresh unpacked SQLite metadata after replacing the addon")
     parser.add_argument("asar", type=Path, help="Path to resources/app.asar")
     args = parser.parse_args()
     try:
-        changed = patch_asar(args.asar)
+        changed = patch_asar(args.asar, update_sqlite=args.update_sqlite)
     except (OSError, ValueError, KeyError, TypeError, struct.error) as exc:
         parser.exit(1, f"Tray patch failed: {exc}\n")
     print("Linux tray patch applied" if changed else "Linux tray patch already present")
