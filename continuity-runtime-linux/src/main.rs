@@ -176,6 +176,12 @@ fn fallback_endpoints_from_cache(
     out
 }
 
+struct MirrorProcess {
+    device_id: String,
+    id: u64,
+    child: std::process::Child,
+}
+
 struct RuntimeState {
     data_dir: PathBuf,
     download_dir: PathBuf,
@@ -199,7 +205,7 @@ struct RuntimeState {
     devices: HashMap<SocketAddr, DeviceEntry>,
     selected_device_id: Option<String>,
     active_transfer: Option<ActiveTransfer>,
-    mirror_children: Vec<(String, std::process::Child)>,
+    mirror_children: Vec<MirrorProcess>,
     wireless_mirror_profile: mi_continuity_linux::scrcpy::WirelessMirrorProfile,
     cross_device_clipboard_enabled: bool,
     force_mdns_refresh: bool,
@@ -208,12 +214,17 @@ struct RuntimeState {
 
 impl RuntimeState {
     fn refresh_mirrors(&mut self) -> Option<String> {
-        self.mirror_children
-            .retain_mut(|(_, child)| matches!(child.try_wait(), Ok(None)));
-        self.mirror_children.first().map(|(did, _)| did.clone())
+        // Child::try_wait caches the status so the watcher can still report the exit code.
+        self.mirror_children.iter_mut()
+            .find_map(|m| matches!(m.child.try_wait(), Ok(None)).then(|| m.device_id.clone()))
     }
 
     fn device_list_json(&self) -> Vec<Value> {
+        let scrcpy_ready = mi_continuity_linux::scrcpy::resolve_tools().is_some();
+        self.device_list_json_with_scrcpy(scrcpy_ready)
+    }
+
+    fn device_list_json_with_scrcpy(&self, scrcpy_ready: bool) -> Vec<Value> {
         let mut list: Vec<&DeviceEntry> = self.devices.values().collect();
         list.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
         let mut seen_ids = std::collections::HashSet::new();
@@ -222,7 +233,6 @@ impl RuntimeState {
             .selected_device_id
             .as_ref()
             .is_some_and(|sid| list.iter().any(|d| &d.id == sid));
-        let scrcpy_ready = mi_continuity_linux::scrcpy::resolve_tools().is_some();
         list.into_iter()
             .enumerate()
             .map(|(idx, d)| {
@@ -231,7 +241,9 @@ impl RuntimeState {
                 } else {
                     idx == 0
                 };
-                let mirror_cap = d.online && d.same_account && scrcpy_ready && d.device_type == "phone";
+                // Keep sharedDesktop/screenMirroring clickable even when system scrcpy is missing
+                // (e.g. ARM64) so clicking surfaces the explicit install/SDL2 diagnostic error.
+                let mirror_cap = d.online && d.same_account && d.device_type == "phone";
                 let adb_ready = d.online
                     && (self.adb_any_ready || self.adb_ready_ips.contains(&d.addr.ip()));
                 json!({
@@ -256,7 +268,7 @@ impl RuntimeState {
                         "keyboardMouseShare": mirror_cap,
                         "hotspot": false,
                         "clipboard": d.online && d.same_account,
-                        "recentApps": mirror_cap,
+                        "recentApps": mirror_cap && scrcpy_ready,
                         "distributedCamera": false,
                         "padExtension": false
                     }
@@ -1012,16 +1024,23 @@ fn register_and_watch_mirror(
     tx: &mpsc::Sender<Vec<u8>>,
     dev_id: &str,
     app_id: Option<&str>,
-    child: std::process::Child,
+    spawned: mi_continuity_linux::scrcpy::SpawnedMirror,
 ) -> String {
-    let pid = child.id();
-    let op_id = {
+    let logs = spawned.logs;
+    let sdl2_drivers = spawned.sdl2_drivers;
+    let has_dri = spawned.has_dri;
+    let id = {
         let mut g = state.lock().unwrap();
-        g.refresh_mirrors();
         g.seq += 1;
-        g.mirror_children.push((dev_id.to_owned(), child));
-        format!("scrcpy-{}", g.seq)
+        let id = g.seq;
+        g.mirror_children.push(MirrorProcess {
+            device_id: dev_id.to_owned(),
+            id,
+            child: spawned.child,
+        });
+        id
     };
+    let op_id = format!("scrcpy-{id}");
     emit_event(
         tx,
         "interconnect.sharedDesktopStatus",
@@ -1041,79 +1060,70 @@ fn register_and_watch_mirror(
     let aid_w = app_id.filter(|s| !s.is_empty()).map(str::to_owned);
     let op_w = op_id.clone();
     std::thread::spawn(move || {
-        // Give scrcpy ~750ms to push scrcpy-server and open its SDL window while the UI
-        // shows its loading transition, then report either "open" or immediate "failed".
-        for _ in 0..5 {
-            std::thread::sleep(Duration::from_millis(150));
-            let alive = st_w
-                .lock()
-                .map(|mut g| {
-                    g.refresh_mirrors();
-                    g.mirror_children.iter().any(|(_, c)| c.id() == pid)
-                })
-                .unwrap_or(false);
-            if !alive {
-                if let Some(aid) = aid_w.as_deref() {
-                    emit_event(
-                        &tx_w,
-                        "interconnect.subScreenLoadingChanged",
-                        json!({ "deviceId": dev_w, "appId": aid, "loading": false }),
-                    );
-                }
+        let mut opening = true;
+        loop {
+            std::thread::sleep(Duration::from_millis(if opening { 100 } else { 300 }));
+            if opening && let Some(aid) = aid_w.as_deref() {
                 emit_event(
                     &tx_w,
-                    "interconnect.sharedDesktopStatus",
-                    json!({
-                        "deviceId": dev_w,
-                        "status": "failed",
-                        "windowId": op_w,
-                        "error": "投屏窗口未能正常打开，请检查手机调试开关或网络状态"
-                    }),
+                    "interconnect.subScreenLoadingChanged",
+                    json!({ "deviceId": dev_w, "appId": aid, "loading": false }),
                 );
-                return;
             }
-        }
-
-        if let Some(aid) = aid_w.as_deref() {
-            emit_event(
-                &tx_w,
-                "interconnect.subScreenLoadingChanged",
-                json!({ "deviceId": dev_w, "appId": aid, "loading": false }),
-            );
-        }
-        emit_event(
-            &tx_w,
-            "interconnect.sharedDesktopStatus",
-            json!({ "deviceId": dev_w, "status": "open", "windowId": op_w }),
-        );
-
-        loop {
-            std::thread::sleep(Duration::from_millis(450));
-            let (this_alive, any_for_dev) = st_w
-                .lock()
-                .map(|mut g| {
-                    g.refresh_mirrors();
-                    (
-                        g.mirror_children.iter().any(|(_, c)| c.id() == pid),
-                        g.mirror_children.iter().any(|(d, _)| d == &dev_w),
-                    )
-                })
-                .unwrap_or((false, false));
-            if !this_alive {
-                if !any_for_dev {
+            let (exit_code, another_open) = {
+                let Ok(mut g) = st_w.lock() else { return };
+                let Some(pos) = g.mirror_children.iter().position(|m| m.id == id) else {
+                    // Explicit disconnect already killed and reaped this child.
+                    return;
+                };
+                let status = match g.mirror_children[pos].child.try_wait() {
+                    Ok(None) => {
+                        if opening {
+                            emit_event(
+                                &tx_w,
+                                "interconnect.sharedDesktopStatus",
+                                json!({ "deviceId": dev_w, "status": "open", "windowId": op_w }),
+                            );
+                            opening = false;
+                        }
+                        continue;
+                    }
+                    Ok(Some(status)) => status.code(),
+                    Err(err) => {
+                        eprintln!("[scrcpy] wait failed: {err}");
+                        None
+                    }
+                };
+                g.mirror_children.remove(pos);
+                let another_open = g.mirror_children.iter_mut().any(|m| {
+                    m.device_id == dev_w && matches!(m.child.try_wait(), Ok(None))
+                });
+                (status, another_open)
+            };
+            if exit_code == Some(0) {
+                if !another_open {
                     emit_event(
                         &tx_w,
                         "interconnect.sharedDesktopStatus",
-                        json!({
-                            "deviceId": dev_w,
-                            "status": "closed",
-                            "windowId": op_w,
-                            "reason": "user"
-                        }),
+                        json!({ "deviceId": dev_w, "status": "closed", "windowId": op_w, "reason": "user" }),
                     );
                 }
-                break;
+            } else {
+                let diag = mi_continuity_linux::scrcpy::diagnose_scrcpy_failure(
+                    &logs.after_exit(), exit_code, sdl2_drivers, has_dri,
+                );
+                emit_event(
+                    &tx_w,
+                    "interconnect.sharedDesktopStatus",
+                    json!({ "deviceId": dev_w, "status": "failed", "windowId": op_w, "error": diag }),
+                );
+                emit_event(
+                    &tx_w,
+                    "interconnect.nativeError",
+                    json!({ "code": "NATIVE_OPERATION_FAILED", "message": diag, "recoverable": true }),
+                );
             }
+            break;
         }
     });
 
@@ -1345,7 +1355,7 @@ fn handle_rpc(
             let tools = mi_continuity_linux::scrcpy::resolve_tools().ok_or_else(|| {
                 (
                     -32000,
-                    "未找到 scrcpy 组件，请重新安装软件包或安装系统 scrcpy 与 adb".to_owned(),
+                    "未找到可用的 scrcpy 或 adb：请先安装系统 scrcpy 与 adb（ARM64 / 麒麟 V10 还需确保系统 libSDL2 包含 X11 视频后端）".to_owned(),
                 )
             })?;
             let (dev_id, dev_name, peer_ip, mdns_eps, wireless_profile) = {
@@ -1436,9 +1446,9 @@ fn handle_rpc(
             let prev = {
                 let mut g = state.lock().unwrap();
                 let first = g.refresh_mirrors();
-                for (_, mut child) in g.mirror_children.drain(..) {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                for mut mirror in g.mirror_children.drain(..) {
+                    let _ = mirror.child.kill();
+                    let _ = mirror.child.wait();
                 }
                 first
             };
@@ -2348,5 +2358,179 @@ mod tests {
         });
         assert!(fallback.is_none());
         assert!(called);
+    }
+
+    #[test]
+    fn device_list_keeps_shared_desktop_clickable_without_scrcpy_for_ui_hint() {
+        let addr: SocketAddr = "192.168.1.10:45537".parse().unwrap();
+        let mut devices = HashMap::new();
+        devices.insert(
+            addr,
+            DeviceEntry {
+                id: "dev-phone".into(),
+                name: "MIX Fold 4".into(),
+                device_type: "phone".into(),
+                addr,
+                online: true,
+                same_account: true,
+                can_share: true,
+                model_name: "MIX Fold 4".into(),
+            },
+        );
+        let state = RuntimeState {
+            data_dir: PathBuf::from("/tmp/hc-test-no-scrcpy"),
+            download_dir: PathBuf::from("/tmp/hc-test-no-scrcpy-dl"),
+            privacy_agreed: true,
+            logged_in: true,
+            user_id: Some("123".into()),
+            c_user_id: None,
+            pass_token: None,
+            nick_name: None,
+            session: None,
+            certs_ready: true,
+            certs_error: None,
+            mitalk_id: None,
+            republish_sessions: false,
+            discovered: HashMap::new(),
+            cached_endpoints: Vec::new(),
+            manual_probe_ips: Vec::new(),
+            adb_endpoints: Default::default(),
+            adb_any_ready: false,
+            adb_ready_ips: Vec::new(),
+            devices,
+            selected_device_id: None,
+            active_transfer: None,
+            mirror_children: Vec::new(),
+            wireless_mirror_profile: Default::default(),
+            cross_device_clipboard_enabled: true,
+            force_mdns_refresh: false,
+            seq: 0,
+        };
+        let list = state.device_list_json_with_scrcpy(false);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0]["capabilities"]["sharedDesktop"], true);
+        assert_eq!(list[0]["capabilities"]["screenMirroring"], true);
+        assert_eq!(list[0]["capabilities"]["keyboardMouseShare"], true);
+        assert_eq!(list[0]["capabilities"]["recentApps"], false);
+    }
+
+    fn mirror_test_state(dir: PathBuf) -> Arc<Mutex<RuntimeState>> {
+        Arc::new(Mutex::new(RuntimeState {
+            data_dir: dir.clone(),
+            download_dir: dir.clone(),
+            privacy_agreed: true,
+            logged_in: false,
+            user_id: None,
+            c_user_id: None,
+            pass_token: None,
+            nick_name: None,
+            session: None,
+            certs_ready: false,
+            certs_error: None,
+            mitalk_id: None,
+            republish_sessions: false,
+            discovered: HashMap::new(),
+            cached_endpoints: Vec::new(),
+            manual_probe_ips: Vec::new(),
+            adb_endpoints: Default::default(),
+            adb_any_ready: false,
+            adb_ready_ips: Vec::new(),
+            devices: HashMap::new(),
+            selected_device_id: None,
+            active_transfer: None,
+            mirror_children: Vec::new(),
+            wireless_mirror_profile: Default::default(),
+            cross_device_clipboard_enabled: true,
+            force_mdns_refresh: false,
+            seq: 0,
+        }))
+    }
+
+    #[test]
+    fn disconnect_during_startup_clears_loading_without_false_failure() {
+        let state = mirror_test_state(std::env::temp_dir());
+        let (tx, rx) = mpsc::channel();
+        let mut child = std::process::Command::new("sleep").arg("5").spawn().unwrap();
+        let logs = mi_continuity_linux::scrcpy::drain_child_logs(&mut child);
+        let spawned = mi_continuity_linux::scrcpy::SpawnedMirror {
+            child, logs, sdl2_drivers: None, has_dri: true,
+        };
+        register_and_watch_mirror(&state, &tx, "dev-1", Some("app-1"), spawned);
+        handle_rpc("interconnect.disconnectRecentApp", &json!({}), &state, &tx).unwrap();
+        drop(tx);
+        let mut loading = Vec::new();
+        while let Ok(frame) = rx.recv_timeout(Duration::from_secs(2)) {
+            let msg: Value = serde_json::from_slice(&frame[4..]).unwrap();
+            assert_ne!(msg["method"], "interconnect.nativeError");
+            if msg["method"] == "interconnect.subScreenLoadingChanged" {
+                loading.push(msg["params"]["loading"].as_bool().unwrap());
+            }
+        }
+        assert_eq!(loading, vec![true, false]);
+        assert!(state.lock().unwrap().mirror_children.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mirror_watcher_emits_failed_on_nonzero_exit_with_stderr() {
+        use std::process::{Command, Stdio};
+        let dir = std::env::temp_dir().join(format!(
+            "hc-mirror-watch-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut child = Command::new("sh")
+            .args([
+                "-c",
+                "sleep 0.15; echo 'ERROR: Could not create window' >&2; exit 1",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let logs = mi_continuity_linux::scrcpy::drain_child_logs(&mut child);
+        let spawned = mi_continuity_linux::scrcpy::SpawnedMirror {
+            child,
+            logs,
+            sdl2_drivers: None,
+            has_dri: false,
+        };
+        let state = mirror_test_state(dir.clone());
+        let (tx, rx) = mpsc::channel();
+        let _ = register_and_watch_mirror(&state, &tx, "dev-1", None, spawned);
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut saw_failed = false;
+        let mut saw_native_error = false;
+        while Instant::now() < deadline {
+            if let Ok(frame) = rx.recv_timeout(Duration::from_millis(200)) {
+                let msg: Value = serde_json::from_slice(&frame[4..]).unwrap();
+                let method = msg["method"].as_str().unwrap_or("");
+                if method == "interconnect.sharedDesktopStatus"
+                    && msg["params"]["status"] == "failed"
+                {
+                    let err_text = msg["params"]["error"].as_str().unwrap_or("");
+                    assert!(
+                        err_text.contains("Could not create window"),
+                        "unexpected error: {err_text}"
+                    );
+                    saw_failed = true;
+                }
+                if method == "interconnect.nativeError" {
+                    saw_native_error = true;
+                }
+                if saw_failed && saw_native_error {
+                    break;
+                }
+            }
+        }
+        assert!(saw_failed, "did not emit sharedDesktopStatus failed");
+        assert!(saw_native_error, "did not emit interconnect.nativeError");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

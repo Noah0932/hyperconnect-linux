@@ -41,15 +41,106 @@ package() {
 
   cat > "${pkgdir}/opt/hyperconnect-ai/hyperconnect-ai" <<'EOF'
 #!/usr/bin/env bash
-export CHROME_DESKTOP="${CHROME_DESKTOP:-hyperconnect-ai.desktop}"
-export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
-if [[ -z "${MICLAW_INTERCONNECT_HOST:-}" && -x /opt/hyperconnect-ai/resources/native-interconnect/linux/mi-continuity-linux ]]; then
-  export MICLAW_INTERCONNECT_HOST="/opt/hyperconnect-ai/resources/native-interconnect/linux/mi-continuity-linux"
+set -euo pipefail
+
+resolve_script_path() {
+  local src="${BASH_SOURCE[0]}"
+  if command -v readlink >/dev/null 2>&1; then
+    local resolved
+    if resolved="$(readlink -f -- "$src" 2>/dev/null)"; then
+      printf '%s\n' "$resolved"
+      return
+    fi
+  fi
+  while [[ -L "$src" ]]; do
+    local dir target
+    dir="$(cd -- "$(dirname -- "$src")" && pwd)"
+    target="$(readlink "$src")"
+    if [[ "$target" != /* ]]; then
+      src="$dir/$target"
+    else
+      src="$target"
+    fi
+  done
+  printf '%s/%s\n' "$(cd -- "$(dirname -- "$src")" && pwd)" "$(basename -- "$src")"
+}
+
+SCRIPT_PATH="$(resolve_script_path)"
+APP_DIR="${HYPERCONNECT_APP_DIR:-$(cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)}"
+APP_BIN="$APP_DIR/hyperConnect"
+
+if [[ ! -x "$APP_BIN" ]]; then
+  echo "Error: hyperConnect binary not found at $APP_BIN" >&2
+  exit 1
 fi
-exec /opt/hyperconnect-ai/hyperConnect "$@"
+
+if [[ "${HYPERCONNECT_SKIP_PREFLIGHT:-0}" != "1" ]] && command -v ldd >/dev/null 2>&1; then
+  ISSUES=""
+  for t in \
+    "$APP_DIR/resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node" \
+    "${MICLAW_INTERCONNECT_HOST:-$APP_DIR/resources/native-interconnect/linux/mi-continuity-linux}"; do
+    [[ -e "$t" ]] || continue
+    out="$(LC_ALL=C ldd "$t" 2>&1 || true)"
+    bad="$(printf '%s\n' "$out" | grep -E 'version .*not found|=> not found' || true)"
+    if [[ -n "$bad" ]]; then
+      ISSUES+="${t}:"$'\n'"${bad}"$'\n'
+    fi
+  done
+  if [[ -n "$ISSUES" ]]; then
+    echo "检测到系统动态库或 GLIBC 版本不兼容 ($(LC_ALL=C ldd --version 2>&1 | head -n 1)):" >&2
+    printf '%s' "$ISSUES" >&2
+    echo "提示: 可设置 HYPERCONNECT_SKIP_PREFLIGHT=1 跳过检查。" >&2
+    exit 1
+  fi
+fi
+
+has_dri_device() {
+  local dri_dir="${HYPERCONNECT_DRI_DIR:-/dev/dri}"
+  [[ -d "$dri_dir" ]] || return 1
+  shopt -s nullglob
+  for _ in "$dri_dir"/card* "$dri_dir"/renderD*; do
+    shopt -u nullglob
+    return 0
+  done
+  shopt -u nullglob
+  return 1
+}
+
+export CHROME_DESKTOP="${CHROME_DESKTOP:-hyperconnect-ai.desktop}"
+if [[ -z "${MICLAW_INTERCONNECT_HOST:-}" && -x "$APP_DIR/resources/native-interconnect/linux/mi-continuity-linux" ]]; then
+  export MICLAW_INTERCONNECT_HOST="$APP_DIR/resources/native-interconnect/linux/mi-continuity-linux"
+fi
+
+HAS_OZONE_ARG=0
+HAS_SANDBOX_ARG=0
+for arg in "$@"; do
+  case "$arg" in
+    --ozone-platform|--ozone-platform=*) HAS_OZONE_ARG=1 ;;
+    --no-sandbox|--disable-setuid-sandbox) HAS_SANDBOX_ARG=1 ;;
+  esac
+done
+
+EXTRA_FLAGS=()
+export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
+if [[ "$HAS_OZONE_ARG" -eq 0 ]]; then
+  if [[ "$ELECTRON_OZONE_PLATFORM_HINT" == auto && -n "${DISPLAY:-}" ]] && ! has_dri_device; then
+    export ELECTRON_OZONE_PLATFORM_HINT=x11
+  fi
+  case "$ELECTRON_OZONE_PLATFORM_HINT" in
+    x11|wayland) EXTRA_FLAGS+=("--ozone-platform=$ELECTRON_OZONE_PLATFORM_HINT") ;;
+  esac
+fi
+
+# A user-extracted helper is not setuid root. Keep Chromium's namespace sandbox enabled.
+if [[ -f "$APP_DIR/chrome-sandbox" && "$HAS_SANDBOX_ARG" -eq 0 ]] &&
+   [[ "$(stat -Lc '%u:%a' -- "$APP_DIR/chrome-sandbox")" != 0:4755 ]]; then
+  EXTRA_FLAGS+=(--disable-setuid-sandbox)
+fi
+
+exec "$APP_BIN" "${EXTRA_FLAGS[@]}" "$@"
 EOF
   chmod 0755 "${pkgdir}/opt/hyperconnect-ai/hyperconnect-ai"
-  ln -s /opt/hyperconnect-ai/hyperconnect-ai "${pkgdir}/usr/bin/hyperconnect-ai"
+  ln -s ../../opt/hyperconnect-ai/hyperconnect-ai "${pkgdir}/usr/bin/hyperconnect-ai"
 
   if [[ -f "${pkgdir}/opt/hyperconnect-ai/chrome-sandbox" ]]; then
     chmod 4755 "${pkgdir}/opt/hyperconnect-ai/chrome-sandbox" || true
@@ -65,7 +156,7 @@ Name=小米互联服务 (HyperConnect AI)
 Name[zh_CN]=小米互联服务
 GenericName=HyperConnect AI
 Comment=Xiaomi HyperConnect & Super XiaoAi AI Assistant (Linux Port)
-Exec=/usr/bin/hyperconnect-ai %U
+Exec=hyperconnect-ai %U
 Icon=hyperconnect-ai
 Terminal=false
 Categories=Utility;Network;

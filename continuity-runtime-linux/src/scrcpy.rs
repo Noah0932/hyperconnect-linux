@@ -3,11 +3,290 @@ use crate::mdns::AdbServiceEndpoints;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
+    io::{BufRead, BufReader, Read},
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sdl2VideoDrivers {
+    pub has_x11: bool,
+    pub has_wayland: bool,
+    pub has_dummy: bool,
+}
+
+pub struct SpawnedMirror {
+    pub child: Child,
+    pub logs: MirrorLogs,
+    pub sdl2_drivers: Option<Sdl2VideoDrivers>,
+    pub has_dri: bool,
+}
+
+const MAX_CAPTURED_LOG_LINES: usize = 40;
+
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+pub fn has_dri_device(dri_dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dri_dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let s = name.to_string_lossy();
+        if s.starts_with("card") || s.starts_with("renderD") {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn system_has_dri_device() -> bool {
+    let dri_dir = std::env::var_os("HYPERCONNECT_DRI_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/dev/dri"));
+    has_dri_device(&dri_dir)
+}
+
+pub fn resolve_render_driver(has_dri: bool) -> Option<String> {
+    if let Ok(raw) = std::env::var("SCRCPY_RENDER_DRIVER") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            if trimmed.eq_ignore_ascii_case("auto") {
+                return None;
+            }
+            return Some(trimmed.to_owned());
+        }
+    }
+    if has_dri {
+        None
+    } else {
+        Some("software".to_owned())
+    }
+}
+
+pub fn parse_ldd_sdl2_path(output: &str) -> Option<PathBuf> {
+    output.lines().find_map(|line| {
+        let (lib, rest) = line.split_once("=>")?;
+        let name = lib.trim();
+        if !name.starts_with("libSDL2-2.0.so") && !name.starts_with("libSDL2.so") {
+            return None;
+        }
+        let path = rest.trim().rsplit_once(" (0x").map_or(rest.trim(), |(p, _)| p);
+        Path::new(path).is_absolute().then(|| PathBuf::from(path))
+    })
+}
+
+pub fn detect_sdl2_video_drivers(bytes: &[u8]) -> Sdl2VideoDrivers {
+    let has_x11 = contains_bytes(bytes, b"libX11.so") || contains_bytes(bytes, b"\0x11\0");
+    let has_wayland =
+        contains_bytes(bytes, b"libwayland-client.so") || contains_bytes(bytes, b"wayland\0");
+    let has_dummy = contains_bytes(bytes, b"\0dummy\0");
+    Sdl2VideoDrivers {
+        has_x11,
+        has_wayland,
+        has_dummy,
+    }
+}
+
+pub fn probe_scrcpy_sdl2_drivers(scrcpy_bin: &Path) -> Option<Sdl2VideoDrivers> {
+    let out = Command::new("ldd").arg(scrcpy_bin).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let sdl_path = parse_ldd_sdl2_path(&text)?;
+    // Prefer SDL's driver registry over guessing from dependencies or merged ELF strings.
+    // Isolate the library from the daemon. Python is optional on minimal installations.
+    let query = r#"
+import ctypes, sys
+sdl = ctypes.CDLL(sys.argv[1])
+sdl.SDL_GetVideoDriver.restype = ctypes.c_char_p
+for index in range(sdl.SDL_GetNumVideoDrivers()):
+    print(sdl.SDL_GetVideoDriver(index).decode("ascii"))
+"#;
+    if let Ok(result) = Command::new("python3")
+        .args(["-I", "-c", query])
+        .arg(&sdl_path)
+        .output()
+        && result.status.success() && !result.stdout.is_empty()
+    {
+        let names = String::from_utf8_lossy(&result.stdout);
+        let has = |name| names.lines().any(|n| n == name);
+        return Some(Sdl2VideoDrivers {
+            has_x11: has("x11"),
+            has_wayland: has("wayland"),
+            has_dummy: has("dummy"),
+        });
+    }
+    let drivers = detect_sdl2_video_drivers(&std::fs::read(sdl_path).ok()?);
+    (drivers.has_x11 || drivers.has_wayland || drivers.has_dummy).then_some(drivers)
+}
+
+pub fn evaluate_sdl2_video_compatibility(
+    drivers: Option<Sdl2VideoDrivers>,
+    display: Option<&str>,
+    wayland_display: Option<&str>,
+    sdl_videodriver: Option<&str>,
+    has_dri: bool,
+) -> Result<Option<&'static str>, String> {
+    if sdl_videodriver.is_some_and(|v| v.trim().eq_ignore_ascii_case("dummy")) {
+        return Err("SDL_VIDEODRIVER=dummy 无法显示投屏窗口，请取消该设置或选择可用的视频后端".into());
+    }
+    let Some(d) = drivers else {
+        return Ok(None);
+    };
+    let has_x11_env = display.is_some_and(|v| !v.trim().is_empty());
+    let has_wl_env = wayland_display.is_some_and(|v| !v.trim().is_empty());
+    let explicit = sdl_videodriver.map(str::trim).filter(|v| !v.is_empty());
+
+    if let Some(exp) = explicit {
+        if exp.eq_ignore_ascii_case("x11") && !d.has_x11 {
+            return Err(
+                "系统 SDL2 缺少 X11 视频后端（libSDL2 未启用 x11 驱动），无法在 X11/XWayland 下打开投屏窗口；请安装带 X11 后端的 SDL2".to_owned(),
+            );
+        }
+        if exp.eq_ignore_ascii_case("wayland") && !d.has_wayland {
+            return Err(
+                "系统 SDL2 缺少 Wayland 视频后端（libSDL2 未启用 wayland 驱动），无法以 wayland 驱动打开投屏窗口".to_owned(),
+            );
+        }
+        return Ok(None);
+    }
+
+    if !d.has_x11 && !d.has_wayland {
+        return Err(
+            "系统 SDL2 缺少 X11/Wayland 视频后端，无法弹出投屏窗口".to_owned(),
+        );
+    }
+    if has_x11_env && !has_wl_env {
+        if !d.has_x11 {
+            return Err(
+                "当前为 X11/XWayland 会话，但系统 SDL2 缺少 X11 视频后端，请安装带 X11 后端的 SDL2".to_owned(),
+            );
+        }
+        return Ok(None);
+    }
+    if has_wl_env && !d.has_x11 && d.has_wayland {
+        return Ok(Some("wayland"));
+    }
+    if has_wl_env && has_x11_env && d.has_x11 && !has_dri {
+        return Ok(Some("x11"));
+    }
+    if has_wl_env && !has_x11_env && !d.has_wayland {
+        return Err("当前为纯 Wayland 会话，但系统 SDL2 缺少 Wayland 视频后端".to_owned());
+    }
+    Ok(None)
+}
+
+pub fn diagnose_scrcpy_failure(
+    stderr_lines: &[String],
+    exit_code: Option<i32>,
+    sdl2_drivers: Option<Sdl2VideoDrivers>,
+    has_dri: bool,
+) -> String {
+    let summary = stderr_lines
+        .iter()
+        .rev()
+        .find(|line| line.to_ascii_uppercase().contains("ERROR"))
+        .or_else(|| stderr_lines.iter().rev().find(|l| !l.trim().is_empty()))
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_default();
+    let joined_lower = stderr_lines.join("\n").to_ascii_lowercase();
+
+    if (joined_lower.contains("no available video device")
+        || joined_lower.contains("could not initialize sdl"))
+        && sdl2_drivers.is_some_and(|d| !d.has_x11)
+    {
+        return if summary.is_empty() {
+            "系统 SDL2 缺少 X11 视频后端，投屏窗口无法创建".to_owned()
+        } else {
+            format!("系统 SDL2 缺少 X11 视频后端，投屏窗口无法创建（{summary}）")
+        };
+    }
+
+    if (joined_lower.contains("render driver")
+        || joined_lower.contains("could not create renderer")
+        || joined_lower.contains("egl"))
+        && !has_dri
+    {
+        return if summary.is_empty() {
+            "当前环境无 /dev/dri GPU 设备，投屏渲染失败；请尝试 --render-driver=software 或检查 SDL2/GPU 驱动".to_owned()
+        } else {
+            format!(
+                "当前环境无 /dev/dri GPU 设备，投屏渲染失败（请检查 software 渲染与 SDL2 驱动）：{summary}"
+            )
+        };
+    }
+
+    if !summary.is_empty() {
+        let code_text = exit_code
+            .map(|c| format!("（退出码 {c}）"))
+            .unwrap_or_default();
+        return format!("投屏窗口未能正常打开{code_text}：{summary}");
+    }
+
+    match exit_code {
+        Some(c) => format!("投屏窗口异常退出（退出码 {c}），请检查手机调试开关或系统 SDL2 后端"),
+        None => "投屏窗口未能正常打开，请检查手机调试开关或网络状态".to_owned(),
+    }
+}
+
+pub struct MirrorLogs {
+    lines: Arc<Mutex<Vec<String>>>,
+    finished: mpsc::Receiver<()>,
+}
+
+impl MirrorLogs {
+    pub fn after_exit(&self) -> Vec<String> {
+        // Wait for both readers to close, but not indefinitely if adb inherited a pipe.
+        let _ = self.finished.recv_timeout(Duration::from_millis(200));
+        self.lines.lock().map(|log| log.clone()).unwrap_or_default()
+    }
+}
+
+pub fn drain_child_logs(child: &mut Child) -> MirrorLogs {
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let (done, finished) = mpsc::channel();
+    let streams: [Option<Box<dyn Read + Send>>; 2] = [
+        child.stdout.take().map(|p| Box::new(p) as _),
+        child.stderr.take().map(|p| Box::new(p) as _),
+    ];
+    for pipe in streams.into_iter().flatten() {
+        let log = lines.clone();
+        let reader_done = done.clone();
+        std::thread::spawn(move || {
+            let _guard = reader_done;
+            let mut reader = BufReader::new(pipe);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                // Bound both line size and history. A malformed byte must not close the pipe.
+                match reader.by_ref().take(4096).read_until(b'\n', &mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                let text = String::from_utf8_lossy(&buf);
+                let line = text.trim();
+                if line.is_empty() {
+                    continue;
+                }
+                eprintln!("[scrcpy] {line}");
+                if let Ok(mut log) = log.lock() {
+                    if log.len() >= MAX_CAPTURED_LOG_LINES {
+                        log.remove(0);
+                    }
+                    log.push(line.to_owned());
+                }
+            }
+        });
+    }
+    MirrorLogs { lines, finished }
+}
 
 pub struct ScrcpyTools {
     pub scrcpy: PathBuf,
@@ -136,16 +415,15 @@ pub fn resolve_tools() -> Option<ScrcpyTools> {
     dirs.push(PathBuf::from(
         "/opt/hyperconnect-ai/resources/native-interconnect/linux/scrcpy",
     ));
-    let adb_fallback = find_adb_binary(&dirs);
+    let adb = find_adb_binary(&dirs)?;
     for dir in &dirs {
         let scrcpy = dir.join("scrcpy");
         let server = dir.join("scrcpy-server");
         if scrcpy.is_file() && server.is_file() {
-            let adb_path = adb_fallback.clone().unwrap_or_else(|| PathBuf::from("adb"));
             return Some(ScrcpyTools {
                 scrcpy,
                 scrcpy_server: Some(server),
-                adb: adb_path,
+                adb,
             });
         }
     }
@@ -179,7 +457,7 @@ pub fn resolve_tools() -> Option<ScrcpyTools> {
     Some(ScrcpyTools {
         scrcpy: sys_scrcpy,
         scrcpy_server: sys_server,
-        adb: adb_fallback.unwrap_or_else(|| PathBuf::from("adb")),
+        adb,
     })
 }
 
@@ -577,6 +855,29 @@ pub fn build_scrcpy_args(
     base_dpi: u32,
     wireless_profile: WirelessMirrorProfile,
 ) -> Vec<String> {
+    build_scrcpy_args_with_options(
+        serial,
+        device_name,
+        start_package,
+        adb_input,
+        sdk_version,
+        base_dpi,
+        wireless_profile,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_scrcpy_args_with_options(
+    serial: &str,
+    device_name: &str,
+    start_package: Option<&str>,
+    adb_input: bool,
+    sdk_version: u32,
+    base_dpi: u32,
+    wireless_profile: WirelessMirrorProfile,
+    render_driver: Option<&str>,
+) -> Vec<String> {
     let mut args = vec![
         "-s".to_owned(),
         serial.to_owned(),
@@ -586,6 +887,10 @@ pub fn build_scrcpy_args(
         "-K".to_owned(),
         "--max-fps=60".to_owned(),
     ];
+
+    if let Some(drv) = render_driver.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push(format!("--render-driver={drv}"));
+    }
 
     let wireless = is_wireless_serial(serial);
     if wireless {
@@ -682,9 +987,23 @@ fn spawn_scrcpy_for_serial(
     device_name: &str,
     start_package: Option<&str>,
     wireless_profile: WirelessMirrorProfile,
-) -> Result<Child, String> {
+) -> Result<SpawnedMirror, String> {
+    let has_dri = system_has_dri_device();
+    let render_driver = resolve_render_driver(has_dri);
+    let sdl2_drivers = probe_scrcpy_sdl2_drivers(&tools.scrcpy);
+    let display = std::env::var("DISPLAY").ok();
+    let wayland_display = std::env::var("WAYLAND_DISPLAY").ok();
+    let sdl_env = std::env::var("SDL_VIDEODRIVER").ok();
+    let forced_video_driver = evaluate_sdl2_video_compatibility(
+        sdl2_drivers,
+        display.as_deref(),
+        wayland_display.as_deref(),
+        sdl_env.as_deref(),
+        has_dri,
+    )?;
+
     let (adb_input, sdk_version, base_dpi) = query_device_mirror_caps(&tools.adb, serial);
-    let args = build_scrcpy_args(
+    let args = build_scrcpy_args_with_options(
         serial,
         device_name,
         start_package,
@@ -692,23 +1011,57 @@ fn spawn_scrcpy_for_serial(
         sdk_version,
         base_dpi,
         wireless_profile,
+        render_driver.as_deref(),
     );
 
     let mut cmd = Command::new(&tools.scrcpy);
     if let Some(ref server) = tools.scrcpy_server {
         cmd.env("SCRCPY_SERVER_PATH", server);
     }
+    if let Some(drv) = forced_video_driver {
+        cmd.env("SDL_VIDEODRIVER", drv);
+    }
     cmd.env("ADB", &tools.adb).args(&args);
 
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("启动 scrcpy 失败: {e}"))
+        .map_err(|e| format!("启动 scrcpy 失败: {e}"))?;
+
+    let logs = drain_child_logs(&mut child);
+
+    // Fail fast for immediate SDL/renderer/server startup errors so the UI shows stderr verbatim.
+    for _ in 0..15 {
+        std::thread::sleep(Duration::from_millis(50));
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if status.success() {
+                    break;
+                }
+                return Err(diagnose_scrcpy_failure(
+                    &logs.after_exit(),
+                    status.code(),
+                    sdl2_drivers,
+                    has_dri,
+                ));
+            }
+            Ok(None) => {}
+            Err(_) => break,
+        }
+    }
+
+    Ok(SpawnedMirror {
+        child,
+        logs,
+        sdl2_drivers,
+        has_dri,
+    })
 }
 
 pub enum LaunchOutcome {
-    Launched(Child),
+    Launched(SpawnedMirror),
     Unauthorized(String),
     NeedsPairing(Vec<SocketAddr>),
 }
@@ -822,7 +1175,7 @@ pub fn execute_add_device_probe(
     }
 
     if !pair_code.is_empty() {
-        let tools = resolve_tools().ok_or_else(|| "未找到内置 adb 组件".to_owned())?;
+        let tools = resolve_tools().ok_or_else(|| "未找到可用的 scrcpy 或 adb，请安装系统 scrcpy 与 adb".to_owned())?;
         let eps = collect_mdns_endpoints(&tools.adb, extra_mdns, ip_opt);
         let pair_sock = sock_opt
             .or_else(|| eps.pairing.first().copied())
@@ -1046,5 +1399,250 @@ adb-501b74b8-pair\t_adb-tls-pairing._tcp\t192.168.1.2:37891\n";
         assert!(usb.contains(&"--display-ime-policy=local".to_owned()));
         assert!(usb.contains(&"--new-display".to_owned()));
         assert!(usb.contains(&"--start-app=com.miui.notes".to_owned()));
+    }
+
+    #[test]
+    fn has_dri_device_detects_card_and_render_nodes() {
+        let base = std::env::temp_dir().join(format!(
+            "hc-dri-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(!has_dri_device(&base));
+
+        std::fs::create_dir_all(&base).unwrap();
+        assert!(!has_dri_device(&base));
+
+        std::fs::write(base.join("unrelated"), b"").unwrap();
+        assert!(!has_dri_device(&base));
+
+        std::fs::write(base.join("card0"), b"").unwrap();
+        assert!(has_dri_device(&base));
+
+        std::fs::remove_file(base.join("card0")).unwrap();
+        std::fs::write(base.join("renderD128"), b"").unwrap();
+        assert!(has_dri_device(&base));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn build_scrcpy_args_adds_software_render_driver_when_requested() {
+        let sw = build_scrcpy_args_with_options(
+            "3a733d19",
+            "Phone",
+            None,
+            true,
+            36,
+            0,
+            WirelessMirrorProfile::Quality,
+            Some("software"),
+        );
+        assert!(sw.contains(&"--render-driver=software".to_owned()));
+
+        let auto = build_scrcpy_args_with_options(
+            "3a733d19",
+            "Phone",
+            None,
+            true,
+            36,
+            0,
+            WirelessMirrorProfile::Quality,
+            None,
+        );
+        assert!(!auto.iter().any(|a| a.starts_with("--render-driver=")));
+    }
+
+    #[test]
+    fn parses_ldd_sdl2_path() {
+        let dynamic = "\tlinux-vdso.so.1 (0x00007fff)\n\tlibSDL2-2.0.so.0 => /usr/lib/aarch64-linux-gnu/libSDL2-2.0.so.0 (0x0000ffff80000000)\n";
+        assert_eq!(
+            parse_ldd_sdl2_path(dynamic),
+            Some(PathBuf::from("/usr/lib/aarch64-linux-gnu/libSDL2-2.0.so.0"))
+        );
+        assert_eq!(parse_ldd_sdl2_path("\tnot a dynamic executable\n"), None);
+        assert_eq!(
+            parse_ldd_sdl2_path("\tlibSDL2-2.0.so.0 => not found\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn sdl_probe_handles_custom_library_paths_and_ignores_companion_libraries() {
+        let output = "libSDL2_image-2.0.so.0 => /usr/lib/libSDL2_image-2.0.so.0 (0x1000)\n\
+                      libSDL2-2.0.so.0 => /home/user/My SDL/libSDL2-2.0.so.0 (0x2000)";
+        assert_eq!(
+            parse_ldd_sdl2_path(output),
+            Some(PathBuf::from("/home/user/My SDL/libSDL2-2.0.so.0"))
+        );
+    }
+
+    #[test]
+    fn dummy_driver_must_not_report_a_visible_mirror() {
+        let err = evaluate_sdl2_video_compatibility(None, Some(":0"), None, Some("dummy"), false)
+            .unwrap_err();
+        assert!(err.contains("dummy"));
+    }
+
+    #[test]
+    fn detects_sdl2_video_drivers_from_binary_bytes() {
+        let kylin_like = b"foo\0dummy\0libwayland-client.so.0\0bar\0";
+        let d1 = detect_sdl2_video_drivers(kylin_like);
+        assert!(!d1.has_x11);
+        assert!(d1.has_wayland);
+        assert!(d1.has_dummy);
+
+        let full = b"foo\0x11\0libX11.so.6\0dummy\0libwayland-client.so.0\0";
+        let d2 = detect_sdl2_video_drivers(full);
+        assert!(d2.has_x11);
+        assert!(d2.has_wayland);
+        assert!(d2.has_dummy);
+
+        let merged_wayland = b"foo\0mywayland\0libX11.so.6\0";
+        let d3 = detect_sdl2_video_drivers(merged_wayland);
+        assert!(d3.has_x11);
+        assert!(d3.has_wayland);
+        assert!(!d3.has_dummy);
+    }
+
+    #[test]
+    fn evaluates_sdl2_video_compatibility() {
+        let kylin = Sdl2VideoDrivers {
+            has_x11: false,
+            has_wayland: true,
+            has_dummy: true,
+        };
+        let full = Sdl2VideoDrivers {
+            has_x11: true,
+            has_wayland: true,
+            has_dummy: true,
+        };
+        let dummy_only = Sdl2VideoDrivers {
+            has_x11: false,
+            has_wayland: false,
+            has_dummy: true,
+        };
+
+        let err_x11 = evaluate_sdl2_video_compatibility(Some(kylin), Some(":0"), None, None, false)
+            .unwrap_err();
+        assert!(err_x11.contains("系统 SDL2 缺少 X11 视频后端"), "got: {err_x11}");
+
+        let err_explicit =
+            evaluate_sdl2_video_compatibility(Some(kylin), Some(":0"), Some("wayland-0"), Some("x11"), false)
+                .unwrap_err();
+        assert!(
+            err_explicit.contains("系统 SDL2 缺少 X11 视频后端"),
+            "got: {err_explicit}"
+        );
+
+        assert_eq!(
+            evaluate_sdl2_video_compatibility(Some(kylin), Some(":0"), Some("wayland-0"), None, false),
+            Ok(Some("wayland"))
+        );
+        assert_eq!(
+            evaluate_sdl2_video_compatibility(Some(full), Some(":0"), Some("wayland-0"), None, false),
+            Ok(Some("x11"))
+        );
+        assert_eq!(
+            evaluate_sdl2_video_compatibility(Some(kylin), Some(":0"), Some("wayland-0"), Some("wayland"), false),
+            Ok(None)
+        );
+        let err_dummy =
+            evaluate_sdl2_video_compatibility(Some(dummy_only), Some(":0"), None, None, false)
+                .unwrap_err();
+        assert!(err_dummy.contains("系统 SDL2 缺少"), "got: {err_dummy}");
+    }
+
+    #[test]
+    fn diagnoses_scrcpy_stderr_failures() {
+        let kylin = Sdl2VideoDrivers {
+            has_x11: false,
+            has_wayland: true,
+            has_dummy: true,
+        };
+        let m1 = diagnose_scrcpy_failure(
+            &["ERROR: Could not initialize SDL: No available video device".to_owned()],
+            Some(1),
+            Some(kylin),
+            false,
+        );
+        assert!(m1.contains("系统 SDL2 缺少 X11 视频后端"), "got: {m1}");
+        assert!(m1.contains("No available video device"), "got: {m1}");
+
+        let m2 = diagnose_scrcpy_failure(
+            &["ERROR: Could not create renderer: Couldn't find matching render driver".to_owned()],
+            Some(1),
+            None,
+            false,
+        );
+        assert!(m2.contains("software"), "got: {m2}");
+        assert!(m2.contains("Couldn't find matching render driver"), "got: {m2}");
+
+        let m3 = diagnose_scrcpy_failure(
+            &["WARN: something".to_owned(), "ERROR: adb forward failed".to_owned()],
+            Some(2),
+            None,
+            true,
+        );
+        assert!(m3.contains("adb forward failed"), "got: {m3}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spawn_captures_stderr_and_reports_early_exit() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "hc-scrcpy-spawn-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mock_adb = dir.join("adb");
+        std::fs::write(&mock_adb, "#!/bin/sh\nprintf '1\\n36\\nPhysical density: 520\\n'\n").unwrap();
+        std::fs::set_permissions(&mock_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mock_scrcpy = dir.join("scrcpy");
+        std::fs::write(
+            &mock_scrcpy,
+            "#!/bin/sh\necho 'ERROR: Could not initialize SDL: No available video device' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&mock_scrcpy, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let tools = ScrcpyTools {
+            scrcpy: mock_scrcpy,
+            scrcpy_server: None,
+            adb: mock_adb,
+        };
+        let err = match spawn_scrcpy_for_serial(
+            &tools,
+            "3a733d19",
+            "Phone",
+            None,
+            WirelessMirrorProfile::Quality,
+        ) {
+            Ok(_) => panic!("expected early scrcpy stderr exit to return Err"),
+            Err(e) => e,
+        };
+        assert!(err.contains("No available video device"), "got: {err}");
+        // Distribution wrappers may forward diagnostics to stdout, or print non-UTF-8 first.
+        for script in [
+            "#!/bin/sh\necho 'ERROR: stdout-only failure'\nexit 1\n",
+            "#!/bin/sh\nprintf '\\377\\n' >&2\necho 'ERROR: stderr failure' >&2\nexit 1\n",
+        ] {
+            std::fs::write(&tools.scrcpy, script).unwrap();
+            let Err(error) = spawn_scrcpy_for_serial(
+                &tools, "3a733d19", "Phone", None, WirelessMirrorProfile::Quality,
+            ) else { panic!("expected a failed launch") };
+            assert!(error.contains("failure"), "got: {error}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

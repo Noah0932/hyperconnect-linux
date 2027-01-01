@@ -82,7 +82,10 @@
   ./launch.sh
   ```
 
-> **ARM64 设备使用投屏额外说明**：ARM64 版安装包不包含 `x86_64` 的内置 `scrcpy`/`adb` 二进制，如需使用「妙享桌面 / 最近应用」，请额外安装系统源提供的 `scrcpy` 与 `adb`（例如 `sudo apt install scrcpy adb`、`sudo dnf install scrcpy android-tools` 或 `sudo pacman -S scrcpy android-tools`）。
+> **ARM64 设备与旧版 GLIBC（如麒麟 V10 SP1）说明**：
+> - ARM64 版安装包不包含 `x86_64` 的内置 `scrcpy`/`adb` 二进制，如需使用「妙享桌面 / 最近应用」，请额外安装系统源提供的 `scrcpy` 与 `adb`（例如 `sudo apt install scrcpy adb`、`sudo dnf install scrcpy android-tools` 或 `sudo pacman -S scrcpy android-tools`），并确保 SDL2 包含当前会话所需的后端。部分麒麟 V10 SP1 系统的 SDL2 仅含 `wayland` 和 `dummy`，在 X11 下需安装带 `x11` 后端的版本。
+> - 在缺少 `/dev/dri`（`card*`/`renderD*`）且有 `DISPLAY` 的平台上，启动器会自动回退至 `--ozone-platform=x11`（保留用户显式设置），守护进程会自动为 `scrcpy` 追加 `--render-driver=software`。
+> - 旧版 ARM64 包中的 SQLite 模块和守护进程可能要求 GLIBC 2.34。glibc 2.31 用户请使用兼容包。构建者可按 [README 的兼容构建步骤](README.md#3-为-glibc-231-构建兼容组件) 重建并打包。
 
 系统包安装完成后可通过以下任意方式启动：
 - 在系统应用菜单打开 **「小米互联服务 (HyperConnect AI)」**；
@@ -319,7 +322,12 @@ Linux 端通过开源 `adb` + `scrcpy` 驱动手机投屏与键鼠控制，需�
 - 本地打包会自动运行 `tools/patch-linux-tray.py`（幂等兼容未修补、v1 与已修补的 `app.asar`）。若直接从源码目录启动尚未修补的客户端，请先执行 `python3 tools/patch-linux-tray.py HyperConnect_AI/resources/app.asar`。
 - 修复后已绑定原生 `DBusMenu`（并移除 Windows 专属 `\u2007` 空白填充与首尾多余分隔线、禁用设备名分组标题的点击行为），支持**左键点击**托盘图标切换主窗口显示/隐藏，**右键点击**打开原生系统托盘菜单（显示主窗口 / 新建对话 / 在线手机「妙享桌面」 / 发送文件 / 设置 / 退出）。
 
-### 5. 如何查看运行日志或清理缓存？
+### 5. 麒麟 V10 SP1 / glibc 2.31 启动报错、无 `/dev/dri` 登录闪退或投屏无窗口？
+- **启动报 `GLIBC_2.33/2.34 not found`**。记录启动器提示的组件名称和 `ldd --version` 的首行，换用兼容包。设置 `HYPERCONNECT_SKIP_PREFLIGHT=1` 只能跳过检查，无法补齐缺失的符号。
+- **无 `/dev/dri`（hvgr/hisi）点击登录闪退**：启动器在未发现 `/dev/dri/card*` 与 `/dev/dri/renderD*` 且有 `DISPLAY` 时会自动启用 `ELECTRON_OZONE_PLATFORM_HINT=x11` 与 `--ozone-platform=x11`；如需手动指定，可自行传 `--ozone-platform=...` 或环境变量；
+- **ARM64 投屏无窗口**。先运行 `command -v scrcpy adb` 检查两个命令，再用 `ldd "$(command -v scrcpy)" | grep SDL` 确认实际加载的库。X11 会话需带 X11 视频后端的 SDL2。若安装了自编译的版本，可在启动前设置 `LD_LIBRARY_PATH` 和 `SDL_VIDEODRIVER=x11`。软件渲染不能补齐缺失的视频后端。设置 `SCRCPY_RENDER_DRIVER=auto` 可关闭自动软件渲染。
+
+### 6. 如何查看运行日志或清理缓存？
 - **应用日志**：`~/.config/HyperConnect/logs/`（含 `main.log`、`renderer.log`、`interconnect-devices.log`、`interconnect-transfer.log`）
 - **守护进程证书与配置**：`~/.local/share/hyperconnect-continuity/`（含 `device.json`、`last-endpoints.json`、`mitalk-id.txt`、`wireless-mirror-profile.txt`、`clipboard-enabled.txt`）
 - **默认接收文件目录**：`~/Downloads/HyperConnect`

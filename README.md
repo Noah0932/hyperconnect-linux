@@ -261,12 +261,15 @@
   ./launch.sh          # 可选：./install-desktop.sh 创建桌面图标
   ```
 
-> **ARM64（aarch64）投屏提示**：由于上游 `scrcpy` 未提供通用 Linux ARM64 静态预编译包，`mi-continuity-linux` 会自动优先查找或回退至系统安装的 `scrcpy` 与 `adb`。在 ARM64 设备上使用「妙享桌面 / 最近应用」前请安装系统包（如 Debian/Ubuntu：`sudo apt install scrcpy adb`；Fedora：`sudo dnf install scrcpy android-tools`；Arch ARM：`sudo pacman -S scrcpy android-tools`）。
+> **ARM64（aarch64）投屏与 GLIBC 提示**：
+> - 由于上游 `scrcpy` 未提供通用 Linux ARM64 静态预编译包，`mi-continuity-linux` 会自动优先查找或回退至系统安装的 `scrcpy` 与 `adb`。在 ARM64 设备上使用「妙享桌面 / 最近应用」前请安装系统包（如 Debian/Ubuntu：`sudo apt install scrcpy adb`；Fedora：`sudo dnf install scrcpy android-tools`；Arch ARM：`sudo pacman -S scrcpy android-tools`）。
+> - 在 X11/XWayland 会话下，系统 SDL2 需要包含 `x11` 后端。[issue #9](https://github.com/Noah0932/hyperconnect-linux/issues/9) 报告的麒麟 V10 SP1 环境只有 `wayland` 和 `dummy`。守护进程会检查 scrcpy 实际链接的 SDL2，纯 Wayland 会话仍可使用 Wayland 后端。
+> - **GLIBC 基线**。本地核验的 2.0.5.610 ARM64 deb 中，主程序要求 GLIBC 2.25，`better_sqlite3.node` 和 `mi-continuity-linux` 均要求 2.34。原 SQLite 模块还要求 `GLIBCXX_3.4.29`。在 glibc 2.31 系统上请使用重编的兼容包。下方提供构建步骤，旧安装包不会自动更新。
 
 系统包（`.deb` / `.rpm` / `.pkg.tar.zst`）安装完成后：
 - 系统应用菜单会自动添加「**小米互联服务 (HyperConnect AI)**」入口（`/usr/share/applications/hyperconnect-ai.desktop`）；
-- 程序安装在 `/opt/hyperconnect-ai/`；
-- 启动器 `/usr/bin/hyperconnect-ai` 会自动设置 `ELECTRON_OZONE_PLATFORM_HINT=auto` 与 `MICLAW_INTERCONNECT_HOST`。
+- 程序安装在 `/opt/hyperconnect-ai/`（启动器 `tools/hyperconnect-launcher.sh` 按脚本真实路径解析 `APP_DIR`，支持任意目录解包/用户级安装）；
+- 启动器用 `ldd` 预检 SQLite 和所选守护进程的动态库。无 DRM 节点且存在 `DISPLAY` 时自动添加 `--ozone-platform=x11`，显式指定的平台优先。deb 中的 `chrome-sandbox` 属于 `root:root`，权限为 `4755`。用户自行解包时，若辅助程序权限不符合要求，启动器仅禁用 setuid 辅助程序，系统需支持非特权用户命名空间。
 
 ### 方式三：从源码编译并替换/启动
 
@@ -279,12 +282,27 @@
 #### 2. 运行测试与编译
 
 ```bash
+python3 -m unittest discover -s tests -v   # 需要 Node.js，deb 集成测试还需要 cc、binutils 和 dpkg-deb
 cd continuity-runtime-linux
 CARGO_HTTP_PROXY="" cargo test
 CARGO_HTTP_PROXY="" cargo build --release
 ```
 
-#### 3. 更新守护进程并运行或重新打包
+#### 3. 为 glibc 2.31 构建兼容组件
+
+在项目根目录运行以下命令。脚本可通过 Docker 或 Podman 提供编译环境。已安装 Rust 对应目标、Node.js、npm、Clang、目标架构的 GCC、make、Python 3、binutils 和 dpkg-deb 时，可加 `--runtime local` 直接编译。
+
+```bash
+./tools/build-compat-natives.sh --arch arm64    # 也支持 amd64 或 all
+./prepare-arm64.sh                             # 已有 HyperConnect_AI-arm64/ 可跳过
+./build-deb.sh --arch arm64
+```
+
+构建器按校验清单解包 Debian 11 的 glibc 2.31 和 C++ 运行库，使用 Electron 40.2.1 头文件构建 SQLite 扩展。可用 `COMPAT_DEBIAN_MIRROR` 指定 Debian 镜像根地址。所有本地打包格式都会从 `.build-cache/compat/{arm64,x64}/` 读取成对的产物，在暂存目录更新 ASAR 元数据并检查最终 ELF。修改 Rust 源码后请重新构建兼容组件。可用 `COMPAT_OUT_ROOT` 指定另一缓存目录。
+
+ARM64 打包默认检查主程序、守护进程和 SQLite 模块，要求 GLIBC 不超过 2.31、GLIBCXX 不超过 3.4.28。x64 使用兼容缓存时也会强制校验，无缓存时默认告警。可用 `ENFORCE_GLIBC_MAX=1` 在两种架构上强制校验，或在明确只面向较新系统时调整 `MAX_GLIBC` 和 `MAX_GLIBCXX`。直接执行 `./launch.sh` 使用原应用目录，打包不会改写该目录。
+
+#### 4. 更新守护进程并运行或重新打包
 
 本地打包脚本会在暂存副本中修补 `resources/app.asar`，需要 Python 3。运行时结构不匹配时构建会停止。直接运行前可手动修补准备好的运行时（会修改该文件）：
 
@@ -303,7 +321,8 @@ cp continuity-runtime-linux/target/release/mi-continuity-linux \
 
 # 方式 B：打包为发行版安装包（支持 .deb / .rpm / .pkg.tar.zst / .AppImage / .tar.gz）
 ./build-all.sh --arch amd64    # 仅打包 x86_64
-./prepare-arm64.sh             # 交叉编译并组装 HyperConnect_AI-arm64/（需 gcc-aarch64-linux-gnu）
+./tools/build-compat-natives.sh --arch arm64  # 准备兼容组件
+./prepare-arm64.sh             # 组装 HyperConnect_AI-arm64/
 ./build-all.sh --arch all      # 同时打包 x86_64 与 ARM64 全部格式
 ```
 
@@ -358,7 +377,8 @@ Linux 端未搭载 Windows 闭源免 ADB 私有投屏驱动，妙享桌面与应
   - 使用 Linux 无边框 DOM 标题栏与窗口缩放控件替代 Chromium `titleBarOverlay` 覆盖层，消除设置弹窗与右侧助手栏 `[+]` 按钮右上角白块遮挡，并加宽小米互传设备球标题栏避免长设备名截断；
   - 将小米互传通知弹窗切换为高对比卡片样式，动作按钮文案适配 Linux（`打开` / `存储位置查看`）；
   - 将运行时内置 `sharp` 从 `0.33.5`（`libvips@1.0.4`）升级至 **`0.34.5`**（`@img/sharp-libvips-*@1.2.4`），彻底解决 Linux 互传发送图片/视频生成缩略图时触发 `VImage8.h` 断言 `SIGABRT` 闪退的问题；
-  - Linux 打包时通过 `tools/patch-linux-tray.py` 幂等修补 `main.js` 与 `quickLock.js`（兼容未修补、v1 与已修补的 `app.asar`）：使用 `tray.setContextMenu()` 绑定原生 `DBusMenu` 并在设备状态/语言/主题变化时防抖同步，左键切换主窗口（含失焦防抖保护），优化 Wayland 窗口唤醒与隐藏窗口下文件选择框父窗口行为，移除 Windows 专属 `\u2007` 填充字符与首尾多余分隔线，禁用设备名分组标题点击，并导出 `CHROME_DESKTOP` / `app.setDesktopName("hyperconnect-ai.desktop")` 关联桌面入口；
+  - Linux 打包时通过 `tools/patch-linux-tray.py` 幂等修补 `main.js` 与 `quickLock.js`（兼容未修补、v1、v2 仅托盘版与已完整修补的 `app.asar`）：使用 `tray.setContextMenu()` 绑定原生 `DBusMenu` 并在设备状态/语言/主题变化时防抖同步，左键切换主窗口（含失焦防抖保护），优化 Wayland 窗口唤醒与隐藏窗口下文件选择框父窗口行为，移除 Windows 专属 `\u2007` 填充字符与首尾多余分隔线，禁用设备名分组标题点击，并导出 `CHROME_DESKTOP` / `app.setDesktopName("hyperconnect-ai.desktop")` 关联桌面入口；同时为非 `passportapi` 业务 SID（如 `micloud`）二次验证接入共享 `ValidationWindow` 与退避去重日志，并在 `continuity-ipc` 发送 RPC 前等待 `continuity-runtime` 握手完成（仅 `continuity.setMitalkId` 遇到该客户端断连时重试一次）；
+  - 启动 `scrcpy` 前自动检测 `/dev/dri` 与动态链接 `libSDL2` 可用视频后端：无 DRM 节点时自动追加 `--render-driver=software`，发现显式指定 `dummy` 视频驱动时提示无法显示窗口；捕获并诊断 `scrcpy` stdout/stderr，将启动失败或非零退出原因回传至界面与日志；
   - 使用系统 `libsecret`（`keytar`）与系统 `python3` / `git` / `ripgrep`。
 
 ---

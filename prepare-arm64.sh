@@ -46,34 +46,43 @@ fetch() {
   return 1
 }
 
-echo "[1/6] Building mi-continuity-linux for aarch64..."
-(
-  cd "$DIR/continuity-runtime-linux"
-  if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
-    CARGO_HTTP_PROXY="" cargo build --release
-    ARM64_BIN="$DIR/continuity-runtime-linux/target/release/mi-continuity-linux"
-  else
-    if ! command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
-      echo "Error: aarch64-linux-gnu-gcc not found. Install gcc-aarch64-linux-gnu libc6-dev-arm64-cross." >&2
-      exit 1
-    fi
-    rustup target add aarch64-unknown-linux-gnu >/dev/null 2>&1 || true
-    env -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
-    CARGO_HTTP_PROXY="" \
-    CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
-    CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++ \
-    AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar \
-    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
-    cargo build --release --target aarch64-unknown-linux-gnu
-    ARM64_BIN="$DIR/continuity-runtime-linux/target/aarch64-unknown-linux-gnu/release/mi-continuity-linux"
-  fi
-  test -f "$ARM64_BIN"
-)
+COMPAT_ROOT="${COMPAT_OUT_ROOT:-$DIR/.build-cache/compat}"
+COMPAT_DAEMON_ARM64="${COMPAT_DAEMON_ARM64:-$COMPAT_ROOT/arm64/mi-continuity-linux}"
+COMPAT_BSQLITE_ARM64="${COMPAT_BSQLITE_ARM64:-$COMPAT_ROOT/arm64/better_sqlite3.node}"
 
-if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
-  ARM64_DAEMON="$DIR/continuity-runtime-linux/target/release/mi-continuity-linux"
+echo "[1/6] Building mi-continuity-linux for aarch64..."
+if [[ -f "$COMPAT_DAEMON_ARM64" ]]; then
+  echo "Using prebuilt glibc-compat ARM64 daemon: $COMPAT_DAEMON_ARM64"
+  ARM64_DAEMON="$COMPAT_DAEMON_ARM64"
 else
-  ARM64_DAEMON="$DIR/continuity-runtime-linux/target/aarch64-unknown-linux-gnu/release/mi-continuity-linux"
+  (
+    cd "$DIR/continuity-runtime-linux"
+    if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
+      CARGO_HTTP_PROXY="" cargo build --release
+      ARM64_BIN="$DIR/continuity-runtime-linux/target/release/mi-continuity-linux"
+    else
+      if ! command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
+        echo "Error: aarch64-linux-gnu-gcc not found. Install gcc-aarch64-linux-gnu libc6-dev-arm64-cross." >&2
+        exit 1
+      fi
+      rustup target add aarch64-unknown-linux-gnu >/dev/null 2>&1 || true
+      env -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
+      CARGO_HTTP_PROXY="" \
+      CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
+      CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++ \
+      AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar \
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+      cargo build --release --target aarch64-unknown-linux-gnu
+      ARM64_BIN="$DIR/continuity-runtime-linux/target/aarch64-unknown-linux-gnu/release/mi-continuity-linux"
+    fi
+    test -f "$ARM64_BIN"
+  )
+
+  if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
+    ARM64_DAEMON="$DIR/continuity-runtime-linux/target/release/mi-continuity-linux"
+  else
+    ARM64_DAEMON="$DIR/continuity-runtime-linux/target/aarch64-unknown-linux-gnu/release/mi-continuity-linux"
+  fi
 fi
 
 echo "[2/6] Downloading ARM64 Electron & native addons..."
@@ -89,9 +98,11 @@ RG_TGZ="$CACHE/ripgrep-linux-arm64-1.18.0.tgz"
 fetch "$ELECTRON_ZIP" \
   "https://cdn.npmmirror.com/binaries/electron/${ELECTRON_VER}/electron-v${ELECTRON_VER}-linux-arm64.zip" \
   "https://github.com/electron/electron/releases/download/v${ELECTRON_VER}/electron-v${ELECTRON_VER}-linux-arm64.zip"
-fetch "$BSQLITE_TGZ" \
-  "https://cdn.npmmirror.com/binaries/better-sqlite3/v${BSQLITE_VER}/better-sqlite3-v${BSQLITE_VER}-electron-v143-linux-arm64.tar.gz" \
-  "https://github.com/WiseLibs/better-sqlite3/releases/download/v${BSQLITE_VER}/better-sqlite3-v${BSQLITE_VER}-electron-v143-linux-arm64.tar.gz"
+if [[ ! -f "$COMPAT_BSQLITE_ARM64" ]]; then
+  fetch "$BSQLITE_TGZ" \
+    "https://cdn.npmmirror.com/binaries/better-sqlite3/v${BSQLITE_VER}/better-sqlite3-v${BSQLITE_VER}-electron-v143-linux-arm64.tar.gz" \
+    "https://github.com/WiseLibs/better-sqlite3/releases/download/v${BSQLITE_VER}/better-sqlite3-v${BSQLITE_VER}-electron-v143-linux-arm64.tar.gz"
+fi
 fetch "$KEYTAR_TGZ" \
   "https://cdn.npmmirror.com/binaries/keytar/v${KEYTAR_VER}/keytar-v${KEYTAR_VER}-napi-v3-linux-arm64.tar.gz" \
   "https://github.com/atom/node-keytar/releases/download/v${KEYTAR_VER}/keytar-v${KEYTAR_VER}-napi-v3-linux-arm64.tar.gz"
@@ -133,7 +144,6 @@ mkdir -p "$STAGE/bsqlite" "$STAGE/keytar" "$STAGE/rg" \
          "$STAGE/sharp_main" "$STAGE/vips_main" \
          "$STAGE/sharp_pptx" "$STAGE/vips_pptx"
 
-tar -xzf "$BSQLITE_TGZ" -C "$STAGE/bsqlite"
 tar -xzf "$KEYTAR_TGZ" -C "$STAGE/keytar"
 tar -xzf "$RG_TGZ" -C "$STAGE/rg"
 tar -xzf "$SHARP_TGZ" -C "$STAGE/sharp_main"
@@ -141,7 +151,13 @@ tar -xzf "$SHARP_VIPS_TGZ" -C "$STAGE/vips_main"
 tar -xzf "$PPTX_SHARP_TGZ" -C "$STAGE/sharp_pptx"
 tar -xzf "$PPTX_SHARP_VIPS_TGZ" -C "$STAGE/vips_pptx"
 
-BSQLITE_NODE="$(find "$STAGE/bsqlite" -name "better_sqlite3.node" | head -n1)"
+if [[ -f "$COMPAT_BSQLITE_ARM64" ]]; then
+  echo "Using prebuilt glibc-compat ARM64 better_sqlite3.node: $COMPAT_BSQLITE_ARM64"
+  BSQLITE_NODE="$COMPAT_BSQLITE_ARM64"
+else
+  tar -xzf "$BSQLITE_TGZ" -C "$STAGE/bsqlite"
+  BSQLITE_NODE="$(find "$STAGE/bsqlite" -name "better_sqlite3.node" | head -n1)"
+fi
 KEYTAR_NODE="$(find "$STAGE/keytar" -name "keytar.node" | head -n1)"
 RG_BIN="$(find "$STAGE/rg" -type f -name "rg" | head -n1)"
 
@@ -191,6 +207,15 @@ if [[ -n "$X64_LEFTOVERS" ]]; then
   echo "$X64_LEFTOVERS" >&2
   exit 1
 fi
+
+GLIBC_FLAGS=(--arch arm64 --max-glibc "${MAX_GLIBC:-2.31}" --max-glibcxx "${MAX_GLIBCXX:-3.4.28}")
+if [[ "${ENFORCE_GLIBC_MAX:-0}" != "1" ]]; then
+  GLIBC_FLAGS+=(--warn-only)
+fi
+python3 "$DIR/tools/check-glibc-compat.py" "${GLIBC_FLAGS[@]}" \
+  "$OUT_ARM64/hyperConnect" \
+  "$OUT_ARM64/resources/native-interconnect/linux/mi-continuity-linux" \
+  "$OUT_ARM64/resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node"
 
 echo "ARM64 payload ready at $OUT_ARM64:"
 file "$OUT_ARM64/hyperConnect" \
