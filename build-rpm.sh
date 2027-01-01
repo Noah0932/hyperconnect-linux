@@ -4,7 +4,7 @@ set -euo pipefail
 DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PKG_NAME="hyperconnect-ai"
 PKG_VER="2.0.5.610"
-PKG_REL="1"
+PKG_REL="2"
 RAW_ARCH="${TARGET_ARCH:-$(uname -m)}"
 
 while [[ $# -gt 0 ]]; do
@@ -82,7 +82,7 @@ License:        PolyForm-Strict-1.0.0
 URL:            https://github.com/Noah0932/hyperconnect-linux
 AutoReqProv:    no
 Requires:       gtk3, libnotify, nss, libXScrnSaver, libXtst, xdg-utils, at-spi2-core, libdrm, mesa-libgbm, alsa-lib, libsecret, sqlite-libs
-Recommends:     scrcpy, android-tools
+Recommends:     scrcpy, android-tools, /usr/bin/xprop
 
 %description
 Unofficial Linux (${RPM_ARCH}) port of Xiaomi HyperConnect AI (miclaw / Super XiaoAi)

@@ -46,7 +46,7 @@
   SigLevel = Optional TrustAll
   Server = https://github.com/Noah0932/hyperconnect-linux/releases/latest/download
   ```
-  国内环境亦可使用 CNB Releases 作为 `Server = https://cnb.cool/noah0932/hyperconnect-linux/-/releases/download/v2.0.5.610`，随后执行 `sudo pacman -Sy hyperconnect-ai`。
+  国内环境亦可使用 CNB Releases 作为 `Server = https://cnb.cool/noah0932/hyperconnect-linux/-/releases/download/v2.0.5.610-2`，随后执行 `sudo pacman -Sy hyperconnect-ai`。
 - **Homebrew（Linuxbrew）**：
   ```bash
   brew tap Noah0932/tap
@@ -57,28 +57,28 @@
 
 - **Debian / Ubuntu / Deepin / Mint (`.deb`)**：
   ```bash
-  sudo apt install ./hyperconnect-ai_2.0.5.610_amd64.deb      # x86_64
-  # sudo apt install ./hyperconnect-ai_2.0.5.610_arm64.deb    # ARM64
+  sudo apt install ./hyperconnect-ai_2.0.5.610-2_amd64.deb      # x86_64
+  # sudo apt install ./hyperconnect-ai_2.0.5.610-2_arm64.deb    # ARM64
   ```
 - **Fedora / RHEL / openSUSE (`.rpm`)**：
   ```bash
-  sudo dnf install ./hyperconnect-ai-2.0.5.610-1.x86_64.rpm   # x86_64（openSUSE 用 zypper install）
-  # sudo dnf install ./hyperconnect-ai-2.0.5.610-1.aarch64.rpm # ARM64
+  sudo dnf install ./hyperconnect-ai-2.0.5.610-2.x86_64.rpm   # x86_64（openSUSE 用 zypper install）
+  # sudo dnf install ./hyperconnect-ai-2.0.5.610-2.aarch64.rpm # ARM64
   ```
 - **Arch Linux / Manjaro / Arch ARM (`.pkg.tar.zst`)**：
   ```bash
-  sudo pacman -U ./hyperconnect-ai-2.0.5.610-1-x86_64.pkg.tar.zst   # x86_64
-  # sudo pacman -U ./hyperconnect-ai-2.0.5.610-1-aarch64.pkg.tar.zst # ARM64
+  sudo pacman -U ./hyperconnect-ai-2.0.5.610-2-x86_64.pkg.tar.zst   # x86_64
+  # sudo pacman -U ./hyperconnect-ai-2.0.5.610-2-aarch64.pkg.tar.zst # ARM64
   ```
 - **任意发行版单文件绿色版 (`.AppImage`)**：
   ```bash
-  chmod +x HyperConnect_AI-2.0.5.610-x86_64.AppImage          # ARM64 为 *-aarch64.AppImage
-  ./HyperConnect_AI-2.0.5.610-x86_64.AppImage
+  chmod +x HyperConnect_AI-2.0.5.610-2-x86_64.AppImage          # ARM64 为 *-aarch64.AppImage
+  ./HyperConnect_AI-2.0.5.610-2-x86_64.AppImage
   ```
 - **通用便携压缩包 (`.tar.gz`)**：
   ```bash
-  tar -xzf hyperconnect-ai-2.0.5.610-linux-x64.tar.gz         # ARM64 为 *-linux-arm64.tar.gz
-  cd hyperconnect-ai-2.0.5.610-linux-x64
+  tar -xzf hyperconnect-ai-2.0.5.610-2-linux-x64.tar.gz         # ARM64 为 *-linux-arm64.tar.gz
+  cd hyperconnect-ai-2.0.5.610-2-linux-x64
   ./launch.sh
   ```
 
@@ -214,11 +214,17 @@ Linux 端通过开源 `adb` + `scrcpy` 驱动手机投屏与键鼠控制，需�
 
 - **手机发送到电脑**：
   1. 在手机相册、文件管理或任意应用点击 **发送 / 分享**，在小米互传列表中选择电脑端设备（分享页显示为 **「我的 Linux」**）；
-  2. 电脑端弹出接收提示（或在信任后自动接收），接收完成后会弹出悬浮通知，文件默认保存在 `~/Downloads/HyperConnect`；
+  2. 电脑端弹出接收提示（或在信任后自动接收）。接收完成后，可在通知中点击「在文件夹中显示」，单个文件还可直接「打开」。默认保存位置为 `~/Downloads/HyperConnect`；
   3. 如需更改保存路径，可前往 **设置 → 设备互联 → 小米互传 → 接收文件夹 → 更改路径**。
 - **电脑发送到手机**：
   1. 在应用内切换到目标手机设备工作台，将文件/文件夹直接**拖拽到工作台区域**，或点击传输按钮选择文件；
   2. 在手机端弹出的互传确认提示点击接收即可。
+
+传输中点击「隐藏」只收起通知，传输仍会继续。点击「取消发送」或「取消接收」会中止传输。
+
+通知跟随应用的浅色或深色主题。在已开启模糊效果的 KWin X11 桌面上，应用会通过 `xprop` 请求窗口背景模糊。原生 Wayland、未安装 `xprop` 或桌面未开启模糊时，卡片仍使用高对比度的半透明底色。
+
+![小米互传的浅色和深色通知预览](./docs/images/midrop-notifications.png)
 
 <table>
   <tr>

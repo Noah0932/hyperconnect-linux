@@ -2,7 +2,7 @@
 set -euo pipefail
 
 DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-PKG_VER="2.0.5.610"
+PKG_VER="2.0.5.610-2"
 RAW_ARCH="${TARGET_ARCH:-$(uname -m)}"
 CACHE_DIR="$DIR/.build-cache"
 

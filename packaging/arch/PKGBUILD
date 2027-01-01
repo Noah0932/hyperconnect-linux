@@ -1,12 +1,13 @@
 pkgname=hyperconnect-ai
 pkgver=2.0.5.610
-pkgrel=1
+pkgrel=2
 pkgdesc="Xiaomi HyperConnect AI (小米互联服务) Linux port with native Continuity runtime"
 arch=('x86_64' 'aarch64')
 url="https://github.com/Noah0932/hyperconnect-linux"
 license=('custom:PolyForm-Strict-1.0.0')
 depends=('gtk3' 'libnotify' 'nss' 'libxss' 'libxtst' 'xdg-utils' 'at-spi2-core' 'libdrm' 'mesa' 'alsa-lib' 'libsecret' 'sqlite')
 optdepends=(
+  'xorg-xprop: background blur for Mi Share notifications on supported X11 desktops'
   'scrcpy: screen mirroring & app windows (required on ARM64)'
   'android-tools: adb wireless debugging & USB mirroring'
   'ripgrep: fast code search'

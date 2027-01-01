@@ -1,0 +1,78 @@
+/* The notification is a transparent standalone BrowserWindow, not an in-page overlay. */
+html:has(.hc-midrop), body:has(.hc-midrop), #root:has(.hc-midrop) {
+  background: transparent !important;
+  overflow: hidden;
+}
+.hc-midrop {
+  --ink: #172135;
+  --secondary: #4b5a71;
+  --accent: #1463dc;
+  --tint: rgba(246, 249, 255, .87);
+  --solid: #f6f9ff;
+  --glow: rgba(138, 197, 255, .26);
+  --rim: rgba(255, 255, 255, .86);
+  --edge: rgba(27, 49, 82, .14);
+  --soft: rgba(27, 57, 100, .085);
+  --hover: rgba(27, 57, 100, .145);
+  box-sizing: border-box;
+  width: 328px;
+  max-width: 100vw;
+  padding: 12px 15px 15px;
+  border-radius: 20px;
+  border: 1px solid var(--rim);
+  background: radial-gradient(ellipse at 0% 0%, var(--glow), transparent 68%), var(--tint);
+  box-shadow: inset 0 1px 1px var(--rim), inset 0 -1px 0 var(--edge);
+  backdrop-filter: blur(32px) saturate(1.5);
+  color: var(--ink);
+  font: 500 13px/1.45 "MiSans", "Noto Sans CJK SC", system-ui, sans-serif;
+  text-align: start;
+  -webkit-app-region: no-drag;
+}
+.dark .hc-midrop {
+  --ink: #f4f7ff;
+  --secondary: #c1ccdd;
+  --accent: #91beff;
+  --tint: rgba(27, 33, 45, .88);
+  --solid: #1b212d;
+  --glow: rgba(72, 126, 202, .26);
+  --rim: rgba(238, 245, 255, .17);
+  --edge: rgba(0, 0, 0, .25);
+  --soft: rgba(240, 246, 255, .115);
+  --hover: rgba(240, 246, 255, .18);
+}
+.hc-midrop header, .hc-midrop-row, .hc-midrop footer, .hc-midrop label {
+  display: flex; align-items: center; gap: 8px;
+}
+.hc-midrop header { height: 20px; margin-bottom: 11px; color: var(--secondary); font-size: 12px; }
+.hc-midrop header img { width: 17px; height: 17px; border-radius: 5px; }
+.hc-midrop header span { flex: 1; }
+.hc-midrop time { font-size: 11px; }
+.hc-midrop-row { gap: 12px; }
+.hc-midrop-icon { width: 42px; height: 42px; flex: none; display: grid; place-items: center; font-size: 26px; }
+.hc-midrop-icon :is(img, svg) { width: 100%; height: 100%; }
+.hc-midrop-icon img { border-radius: 11px; object-fit: cover; }
+.hc-midrop-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.hc-midrop-copy strong { display: block; font-size: 15px; line-height: 21px; font-weight: 650; }
+.hc-midrop-copy p { margin: 3px 0 0; font-size: 12.5px; line-height: 18px; color: var(--secondary); white-space: pre-line; }
+.hc-midrop-copy :is(strong, p) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.hc-midrop-percent { color: var(--accent); font-weight: 650; font-variant-numeric: tabular-nums; }
+.hc-midrop progress { display: block; appearance: none; width: 100%; height: 5px; margin-top: 13px; }
+.hc-midrop progress::-webkit-progress-bar { border-radius: 8px; background: var(--soft); overflow: hidden; }
+.hc-midrop progress::-webkit-progress-value { background: linear-gradient(90deg, #2475f8, #51a6ff); border-radius: 8px; }
+.hc-midrop label { margin-top: 10px; color: var(--secondary); overflow-wrap: anywhere; }
+.hc-midrop footer { margin-top: 14px; }
+.hc-midrop button {
+  border: 0; border-radius: 18px; background: var(--soft); color: var(--ink);
+  display: flex; align-items: center; justify-content: center; font: inherit; cursor: pointer;
+}
+.hc-midrop button:hover { background: var(--hover); }
+.hc-midrop button:active { filter: brightness(.92); }
+.hc-midrop button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hc-midrop .hc-midrop-close { width: 24px; height: 24px; margin-right: -4px; color: var(--ink); background: transparent; }
+.hc-midrop footer button { flex: 1; min-width: 0; min-height: 34px; padding: 6px 8px; overflow-wrap: anywhere; }
+.hc-midrop .hc-midrop-primary { color: #fff; background: #1769ed; box-shadow: 0 2px 5px #155bd920; }
+.hc-midrop .hc-midrop-primary:hover { background: #105bd7; }
+.hc-midrop [data-action=reveal]:only-child { color: var(--accent); }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .hc-midrop { background: var(--solid); backdrop-filter: none; }
+}

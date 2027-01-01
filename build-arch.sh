@@ -39,7 +39,7 @@ case "$RAW_ARCH" in
     ;;
 esac
 
-PKG_NAME="hyperconnect-ai-2.0.5.610-1-${ARCH_PKG}.pkg.tar.zst"
+PKG_NAME="hyperconnect-ai-2.0.5.610-2-${ARCH_PKG}.pkg.tar.zst"
 
 if [[ ! -d "$APP_SRC" || ! -x "$APP_SRC/hyperConnect" ]]; then
   echo "Error: $APP_SRC/hyperConnect not found." >&2

@@ -1,13 +1,14 @@
 # Maintainer: Noah0932 <dongnoah@hotmail.com>
 pkgname=hyperconnect-ai-bin
 pkgver=2.0.5.610
-pkgrel=1
+pkgrel=2
 pkgdesc="Xiaomi HyperConnect AI (小米互联服务) Linux port with native Continuity runtime"
 arch=('x86_64' 'aarch64')
 url="https://github.com/Noah0932/hyperconnect-linux"
 license=('LicenseRef-PolyForm-Strict-1.0.0')
 depends=('gtk3' 'libnotify' 'nss' 'libxss' 'libxtst' 'xdg-utils' 'at-spi2-core' 'libdrm' 'mesa' 'alsa-lib' 'libsecret' 'sqlite')
 optdepends=(
+  'xorg-xprop: background blur for Mi Share notifications on supported X11 desktops'
   'scrcpy: screen mirroring & app windows (required on ARM64)'
   'android-tools: adb wireless debugging & USB mirroring'
   'ripgrep: fast code search'
@@ -17,17 +18,17 @@ optdepends=(
 provides=('hyperconnect-ai')
 conflicts=('hyperconnect-ai')
 options=('!strip' '!debug')
-source_x86_64=("hyperconnect-ai-${pkgver}-linux-x64.tar.gz::https://github.com/Noah0932/hyperconnect-linux/releases/download/v${pkgver}/hyperconnect-ai-${pkgver}-linux-x64.tar.gz")
-source_aarch64=("hyperconnect-ai-${pkgver}-linux-arm64.tar.gz::https://github.com/Noah0932/hyperconnect-linux/releases/download/v${pkgver}/hyperconnect-ai-${pkgver}-linux-arm64.tar.gz")
-sha256sums_x86_64=('2b9912b03e7e194859c339e2d88f792e9294f38e6e77003f6c9c26516d08ee46')
-sha256sums_aarch64=('6337b66147436ef7129f8df0c7fd015b4dbd7cdc5439c2efe77bab4152d7c536')
+source_x86_64=("hyperconnect-ai-${pkgver}-${pkgrel}-linux-x64.tar.gz::https://github.com/Noah0932/hyperconnect-linux/releases/download/v${pkgver}-${pkgrel}/hyperconnect-ai-${pkgver}-${pkgrel}-linux-x64.tar.gz")
+source_aarch64=("hyperconnect-ai-${pkgver}-${pkgrel}-linux-arm64.tar.gz::https://github.com/Noah0932/hyperconnect-linux/releases/download/v${pkgver}-${pkgrel}/hyperconnect-ai-${pkgver}-${pkgrel}-linux-arm64.tar.gz")
+sha256sums_x86_64=('db7ac083dfa8c7080654488f9b8378e25e393079c26557e0e8387dcad605d002')
+sha256sums_aarch64=('81cca393c1ce4063fea9822ff1a6a6dedcf6db31ac16049edfc4c2498c3cfb80')
 
 package() {
   local _tar_arch="x64"
   if [[ "${CARCH}" == "aarch64" ]]; then
     _tar_arch="arm64"
   fi
-  local _root="${srcdir}/hyperconnect-ai-${pkgver}-linux-${_tar_arch}"
+  local _root="${srcdir}/hyperconnect-ai-${pkgver}-${pkgrel}-linux-${_tar_arch}"
   local _app="${_root}/HyperConnect_AI"
 
   install -d "${pkgdir}/opt/hyperconnect-ai" \

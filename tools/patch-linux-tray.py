@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Patch the supported HyperConnect app.asar with the complete v2 Linux tray, window, SSO validation, and continuity IPC fixes.
+"""Patch the supported HyperConnect app.asar with the complete v2 Linux tray, window, Mi Share notification, SSO validation, and continuity IPC fixes.
 
 Supports:
   - Unpatched upstream HyperConnect app.asar (applies v2 tray, SSO secondary validation, and continuity IPC patches)
@@ -353,6 +353,48 @@ def replace_packed_entry(header, body, entry, label, patch_fn):
     return body[:offset] + after + body[offset + size:], True
 
 
+MIDROP_START = "/* hc-midrop:start */"
+MIDROP_END = "/* hc-midrop:end */"
+TOOLS = Path(__file__).resolve().parent
+
+
+def inject_midrop(source, patches, code):
+    """Upgrade our own block on subsequent packaging runs without touching other callers."""
+    if MIDROP_START not in source and MIDROP_END not in source:
+        source = apply_patches(source, patches)
+        source += "\n" + MIDROP_START + MIDROP_END
+    if source.count(MIDROP_START) != 1 or source.count(MIDROP_END) != 1:
+        raise ValueError("Incomplete Mi Drop notification patch")
+    before, _, rest = source.partition(MIDROP_START)
+    _, end, after = rest.partition(MIDROP_END)
+    if not end or any(before.count(new) != 1 for _, new in patches):
+        raise ValueError("Unsupported Mi Drop notification bundle")
+    return before + MIDROP_START + "\n" + code + MIDROP_END + after
+
+
+def patch_midrop_host(source):
+    # The Windows size/stacking convention is retained. The flag only selects the Linux card.
+    size = 'i!==r.height&&(r.height=i,r.window.setSize(this.cardWidth(r.input),r.height,!1)),'
+    patches = [
+        ('visualStyle:_qi(),metadata:e.metadata',
+         'visualStyle:_qi(),linuxMiDrop:process.platform==="linux"&&e.caller==="midrop",metadata:e.metadata'),
+        (size + '!r.presented',
+         'r.input.linuxMiDrop?(r.height=i,__hcSizeMiDrop(r.window,this.cardWidth(r.input),i)):'
+         + size + '__hcMiDropBlur(r.window,r.input),!r.presented'),
+    ]
+    return inject_midrop(source, patches, (TOOLS / "midrop-blur.js").read_text(encoding="utf-8"))
+
+
+def patch_midrop_card(source):
+    # Branch after the upstream hooks, icon selection, progress clamp and translations.
+    start = 'P=!j&&!r.badgeIcon;'
+    fallback = 'return n.jsx("div",{className:a?"inline-block bg-transparent p-0'
+    patches = [(start + fallback, start + 'if(r.linuxMiDrop)return __hcMiDropCard(i,d,g,b,v,O);' + fallback)]
+    code = (TOOLS / "midrop-card.js").read_text(encoding="utf-8")
+    css = (TOOLS / "midrop-card.css").read_text(encoding="utf-8")
+    return inject_midrop(source, patches, replace_once(code, "__HC_MIDROP_CSS__", json.dumps(css)))
+
+
 def patch_asar(path, *, update_sqlite=False):
     original = path.read_bytes()
     if len(original) < 16:
@@ -364,8 +406,23 @@ def patch_asar(path, *, update_sqlite=False):
     body = original[8 + header_size:]
     dist_electron = header["files"]["dist-electron"]["files"]
 
+    card_changed = False
+    has_renderer = "dist" in header["files"]
+    if has_renderer:
+        assets = header["files"]["dist"]["files"]["assets"]["files"]
+        cards = [k for k in assets if k.startswith("AdaptiveNotificationCard-") and k.endswith(".js")]
+        if len(cards) != 1:
+            raise ValueError("Expected exactly one adaptive notification renderer")
+        body, card_changed = replace_packed_entry(
+            header, body, assets[cards[0]], cards[0], patch_midrop_card
+        )
+
+    def main_patch(source):
+        patched = patch_main(source)
+        return patch_midrop_host(patched) if has_renderer else patched
+
     body, main_changed = replace_packed_entry(
-        header, body, dist_electron["main.js"], "dist-electron/main.js", patch_main
+        header, body, dist_electron["main.js"], "dist-electron/main.js", main_patch
     )
     body, quicklock_changed = replace_packed_entry(
         header, body, dist_electron["quickLock.js"], "dist-electron/quickLock.js", patch_quicklock
@@ -384,7 +441,7 @@ def patch_asar(path, *, update_sqlite=False):
             updated["integrity"] = integrity(data, entry["integrity"]["blockSize"])
         sqlite_changed = any(entry[key] != value for key, value in updated.items())
         entry.update(updated)
-    if not (main_changed or quicklock_changed or sqlite_changed):
+    if not (main_changed or quicklock_changed or card_changed or sqlite_changed):
         return False
 
     encoded = json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode("utf-8")

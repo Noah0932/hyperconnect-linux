@@ -3,7 +3,7 @@ set -euo pipefail
 
 DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PKG_NAME="hyperconnect-ai"
-PKG_VER="2.0.5.610"
+PKG_VER="2.0.5.610-2"
 RAW_ARCH="${TARGET_ARCH:-$(uname -m)}"
 
 while [[ $# -gt 0 ]]; do
@@ -28,13 +28,13 @@ case "$RAW_ARCH" in
     ARCH="amd64"
     ELF_EXPECT="x86-64"
     APP_SRC="${APP_SRC:-$DIR/HyperConnect_AI}"
-    RECOMMENDS="ripgrep, git, python3, libnotify-bin"
+    RECOMMENDS="ripgrep, git, python3, libnotify-bin, x11-utils"
     ;;
   aarch64|arm64)
     ARCH="arm64"
     ELF_EXPECT="ARM aarch64"
     APP_SRC="${APP_SRC:-$DIR/HyperConnect_AI-arm64}"
-    RECOMMENDS="ripgrep, git, python3, libnotify-bin, scrcpy, adb"
+    RECOMMENDS="ripgrep, git, python3, libnotify-bin, x11-utils, scrcpy, adb"
     ;;
   *)
     echo "Unsupported architecture: $RAW_ARCH" >&2

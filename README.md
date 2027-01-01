@@ -114,7 +114,7 @@ HyperConnect Continuity for Linux 是小米互联服务的**非官方社区移�
   sudo dnf install hyperconnect-ai
   ```
 - **Arch Linux / Manjaro / Arch ARM（Pacman 源）**：
-  在 `/etc/pacman.conf` 末尾添加对应架构仓库（`aarch64` 请将 `x86_64` 替换为 `aarch64`；国内网络也可将 `Server` 改为 `https://cnb.cool/noah0932/hyperconnect-linux/-/releases/download/v2.0.5.610`）：
+  在 `/etc/pacman.conf` 末尾添加对应架构仓库（`aarch64` 请将 `x86_64` 替换为 `aarch64`；国内网络也可将 `Server` 改为 `https://cnb.cool/noah0932/hyperconnect-linux/-/releases/download/v2.0.5.610-2`）：
   ```ini
   [hyperconnect-ai-x86_64]
   SigLevel = Optional TrustAll
@@ -133,7 +133,7 @@ HyperConnect Continuity for Linux 是小米互联服务的**非官方社区移�
 
 ### 安装包与便携版
 
-从 [GitHub Releases](https://github.com/Noah0932/hyperconnect-linux/releases) 或 [CNB 国内镜像](https://cnb.cool/noah0932/hyperconnect-linux/-/releases) 下载对应文件。以下命令以 `2.0.5.610` 为例，请在下载目录中执行，并按实际文件名替换版本号和架构。
+从 [GitHub Releases](https://github.com/Noah0932/hyperconnect-linux/releases) 或 [CNB 国内镜像](https://cnb.cool/noah0932/hyperconnect-linux/-/releases) 下载对应文件。以下命令以 `2.0.5.610-2` 为例，请在下载目录中执行，并按实际文件名替换版本号和架构。
 
 | `uname -m` | Debian / Ubuntu | RPM / Arch / AppImage | 便携压缩包 |
 | --- | --- | --- | --- |
@@ -142,38 +142,38 @@ HyperConnect Continuity for Linux 是小米互联服务的**非官方社区移�
 
 - **Debian / Ubuntu / Deepin / Mint (`.deb`)**：
   ```bash
-  sudo apt install ./hyperconnect-ai_2.0.5.610_amd64.deb      # x86_64
-  # sudo apt install ./hyperconnect-ai_2.0.5.610_arm64.deb    # ARM64
+  sudo apt install ./hyperconnect-ai_2.0.5.610-2_amd64.deb      # x86_64
+  # sudo apt install ./hyperconnect-ai_2.0.5.610-2_arm64.deb    # ARM64
   hyperconnect-ai
   ```
 - **Fedora / RHEL / openSUSE (`.rpm`)**：
   ```bash
-  sudo dnf install ./hyperconnect-ai-2.0.5.610-1.x86_64.rpm   # x86_64（openSUSE 用 zypper install）
-  # sudo dnf install ./hyperconnect-ai-2.0.5.610-1.aarch64.rpm # ARM64
+  sudo dnf install ./hyperconnect-ai-2.0.5.610-2.x86_64.rpm   # x86_64（openSUSE 用 zypper install）
+  # sudo dnf install ./hyperconnect-ai-2.0.5.610-2.aarch64.rpm # ARM64
   hyperconnect-ai
   ```
 - **Arch Linux / Manjaro / Arch ARM (`.pkg.tar.zst`)**：
   ```bash
-  sudo pacman -U ./hyperconnect-ai-2.0.5.610-1-x86_64.pkg.tar.zst   # x86_64
-  # sudo pacman -U ./hyperconnect-ai-2.0.5.610-1-aarch64.pkg.tar.zst # ARM64
+  sudo pacman -U ./hyperconnect-ai-2.0.5.610-2-x86_64.pkg.tar.zst   # x86_64
+  # sudo pacman -U ./hyperconnect-ai-2.0.5.610-2-aarch64.pkg.tar.zst # ARM64
   hyperconnect-ai
   ```
 - **跨发行版单文件 (`.AppImage`)**：
   ```bash
-  chmod +x HyperConnect_AI-2.0.5.610-x86_64.AppImage          # ARM64 为 *-aarch64.AppImage
-  ./HyperConnect_AI-2.0.5.610-x86_64.AppImage
+  chmod +x HyperConnect_AI-2.0.5.610-2-x86_64.AppImage          # ARM64 为 *-aarch64.AppImage
+  ./HyperConnect_AI-2.0.5.610-2-x86_64.AppImage
   ```
 - **通用便携压缩包 (`.tar.gz`)**：
   ```bash
-  tar -xzf hyperconnect-ai-2.0.5.610-linux-x64.tar.gz         # ARM64 为 *-linux-arm64.tar.gz
-  cd hyperconnect-ai-2.0.5.610-linux-x64
+  tar -xzf hyperconnect-ai-2.0.5.610-2-linux-x64.tar.gz         # ARM64 为 *-linux-arm64.tar.gz
+  cd hyperconnect-ai-2.0.5.610-2-linux-x64
   ./launch.sh          # 可选：./install-desktop.sh 创建桌面图标
   ```
 
 > **ARM64（aarch64）投屏与 GLIBC 提示**：
 > - ARM64 版使用系统提供的 `scrcpy` 和 `adb` 投屏。Debian / Ubuntu 可运行 `sudo apt install scrcpy adb`，Fedora 可运行 `sudo dnf install scrcpy android-tools`，Arch ARM 可运行 `sudo pacman -S scrcpy android-tools`。
 > - 在 X11/XWayland 会话下，系统 SDL2 需要包含 `x11` 后端。[issue #9](https://github.com/Noah0932/hyperconnect-linux/issues/9) 报告的麒麟 V10 SP1 环境只有 `wayland` 和 `dummy`。守护进程会检查 scrcpy 实际链接的 SDL2，纯 Wayland 会话仍可使用 Wayland 后端。
-> - **GLIBC 基线**。本地核验的 2.0.5.610 ARM64 deb 中，主程序要求 GLIBC 2.25，`better_sqlite3.node` 和 `mi-continuity-linux` 均要求 2.34。原 SQLite 模块还要求 `GLIBCXX_3.4.29`。在 glibc 2.31 系统上请使用重编的兼容包，或按[兼容构建步骤](#3-为-glibc-231-构建兼容组件)重新打包。
+> - **GLIBC 基线**。2.0.5.610-2 的 x86_64 和 ARM64 安装包均已重编互联守护进程与 SQLite 模块，支持 glibc 2.31。使用麒麟 V10 ARM64 等系统时，请从旧版 2.0.5.610 升级，或按[兼容构建步骤](#3-为-glibc-231-构建兼容组件)重新打包。
 
 系统包（`.deb` / `.rpm` / `.pkg.tar.zst`）安装完成后：
 - 系统应用菜单会自动添加「**小米互联服务 (HyperConnect AI)**」入口（`/usr/share/applications/hyperconnect-ai.desktop`）；
@@ -396,9 +396,9 @@ cp continuity-runtime-linux/target/release/mi-continuity-linux \
 - **Electron 40.2.1 / Chromium 144 与 Linux UI/崩溃修复**：
   - 修复 `quickLock.js` 中可能导致 Chromium GPU 进程异常退出的 `--use-gl=egl` 参数；
   - 使用 Linux 无边框 DOM 标题栏与窗口缩放控件替代 Chromium `titleBarOverlay` 覆盖层，消除设置弹窗与右侧助手栏 `[+]` 按钮右上角白块遮挡，并加宽小米互传设备球标题栏避免长设备名截断；
-  - 将小米互传通知弹窗切换为高对比卡片样式，动作按钮文案适配 Linux（`打开` / `存储位置查看`）；
+  - 小米互传收发通知使用适配浅色、深色主题的毛玻璃卡片，显示文件预览、传输进度与百分比，接收后可选择「打开」或「在文件夹中显示」；
   - 将运行时内置 `sharp` 从 `0.33.5`（`libvips@1.0.4`）升级至 **`0.34.5`**（`@img/sharp-libvips-*@1.2.4`），彻底解决 Linux 互传发送图片/视频生成缩略图时触发 `VImage8.h` 断言 `SIGABRT` 闪退的问题；
-  - Linux 打包时通过 `tools/patch-linux-tray.py` 幂等修补 `main.js` 与 `quickLock.js`（兼容未修补、v1、v2 仅托盘版与已完整修补的 `app.asar`）：使用 `tray.setContextMenu()` 绑定原生 `DBusMenu` 并在设备状态/语言/主题变化时防抖同步，左键切换主窗口（含失焦防抖保护），优化 Wayland 窗口唤醒与隐藏窗口下文件选择框父窗口行为，移除 Windows 专属 `\u2007` 填充字符与首尾多余分隔线，禁用设备名分组标题点击，并导出 `CHROME_DESKTOP` / `app.setDesktopName("hyperconnect-ai.desktop")` 关联桌面入口；同时为非 `passportapi` 业务 SID（如 `micloud`）二次验证接入共享 `ValidationWindow` 与退避去重日志，并在 `continuity-ipc` 发送 RPC 前等待 `continuity-runtime` 握手完成（仅 `continuity.setMitalkId` 遇到该客户端断连时重试一次）；
+  - Linux 打包时通过 `tools/patch-linux-tray.py` 幂等修补 `main.js`、`quickLock.js` 与互传通知组件（兼容未修补、v1、v2 仅托盘版与已完整修补的 `app.asar`）：使用 `tray.setContextMenu()` 绑定原生 `DBusMenu` 并在设备状态/语言/主题变化时防抖同步，左键切换主窗口（含失焦防抖保护），优化 Wayland 窗口唤醒与隐藏窗口下文件选择框父窗口行为，移除 Windows 专属 `\u2007` 填充字符与首尾多余分隔线，禁用设备名分组标题点击，并导出 `CHROME_DESKTOP` / `app.setDesktopName("hyperconnect-ai.desktop")` 关联桌面入口；同时为非 `passportapi` 业务 SID（如 `micloud`）二次验证接入共享 `ValidationWindow` 与退避去重日志，并在 `continuity-ipc` 发送 RPC 前等待 `continuity-runtime` 握手完成（仅 `continuity.setMitalkId` 遇到该客户端断连时重试一次）；
   - 启动 `scrcpy` 前自动检测 `/dev/dri` 与动态链接 `libSDL2` 可用视频后端：无 DRM 节点时自动追加 `--render-driver=software`，发现显式指定 `dummy` 视频驱动时提示无法显示窗口；捕获并诊断 `scrcpy` stdout/stderr，将启动失败或非零退出原因回传至界面与日志；
   - 使用系统 `libsecret`（`keytar`）与系统 `python3` / `git` / `ripgrep`。
 
